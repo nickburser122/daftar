@@ -89,7 +89,7 @@ try {
   --sp-8: 32px;
 
   --bar-h: 64px;
-  --rail-w: 226px;
+  --rail-w: 232px;
   --control-h: 36px;
   --row-h: 40px;
 
@@ -259,10 +259,10 @@ table { border-collapse: collapse; width: 100%; }
 .report-tab-h__icon { width: 18px; height: 18px; flex: none; }
 .report-tab-h__icon svg { display: block; }
 .report-tab-h__label { overflow: hidden; text-overflow: ellipsis; }
-.report-tab-h__shortcut { margin-inline-start: auto; font: 10.5px var(--font-mono); direction: ltr; color: var(--text-faint); opacity: 0; transition: opacity var(--fast); }
+.report-tab-h__shortcut { margin-inline-start: auto; font: 10.5px var(--font-mono); direction: ltr; color: var(--text-faint); display: none; }
 .report-tab-h:hover, .rail-action:hover { background: color-mix(in srgb, var(--paper-raised) 60%, transparent); color: var(--text); }
 .report-tab-h:hover .report-tab-h__icon { color: var(--sec); }
-.report-tab-h:hover .report-tab-h__shortcut { opacity: 1; }
+.report-tab-h:hover .report-tab-h__shortcut { display: block; }
 body:not(.no-data) .report-tab-h[aria-selected="true"] { background: var(--paper-raised); color: var(--sec); font-weight: 600; }
 body:not(.no-data) .report-tab-h[aria-selected="true"] .report-tab-h__icon { color: var(--sec); }
 .report-tab-h[aria-disabled="true"] { opacity: .5; cursor: help; }
@@ -501,6 +501,9 @@ body > .panel-2, .overflow-menu { animation: pop-in var(--fast); }
 .command-palette__item--sel, .command-palette__item--sel:hover { background: var(--ink-wash); color: var(--ink); }
 .fill-menu { min-width: 220px; padding: 6px; }
 .fill-confirm { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--r-mid); background: var(--warn-wash); font-size: var(--fs-caption); }
+.sheet-card { text-align: start; box-shadow: inset 0 0 0 1px var(--line-strong); transition: background var(--fast), box-shadow var(--fast); }
+.sheet-card:hover { background: var(--paper-hover); }
+.sheet-card[aria-pressed="true"] { background: var(--ink-wash); box-shadow: inset 0 0 0 2px var(--ink); }
 .builder-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-radius: var(--r-mid); background: var(--paper-raised); }
 
 .drawer-overlay { position: fixed; inset: 0; background: var(--scrim); z-index: 90; }
@@ -534,6 +537,7 @@ details.drawer__section > * + * { margin-top: 14px; }
 .suggest-box:empty, .entry-form__error:empty { display: none; }
 
 .toast-stack { position: fixed; bottom: 20px; inset-inline: 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 110; pointer-events: none; }
+body:not(.no-data) .toast-stack { bottom: 54px; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; max-width: 480px; padding: 9px 16px; border-radius: 14px; background: var(--toast-bg); color: var(--toast-text); box-shadow: var(--shadow-3); animation: toast-in var(--panel); }
 .toast.is-leaving { animation: fade-out 200ms linear forwards; }
 .toast__undo { font-weight: 600; padding: 3px 10px; border-radius: 8px; background: color-mix(in srgb, var(--toast-text) 15%, transparent); }
@@ -642,7 +646,7 @@ body.is-dragging-file .drag-veil { display: grid; }
   .no-data .app-body { grid-template-rows: minmax(0, 1fr); }
   .no-data .report-rail { display: none; }
   .report-rail { flex-direction: row; padding: 2px 12px 10px; overflow: auto hidden; scrollbar-width: none; }
-  .report-rail__label, .report-rail__footer, .report-tab-h__shortcut, .no-data #start-import { display: none; }
+  .report-rail__label, .report-rail__footer, .report-tab-h:hover .report-tab-h__shortcut, .no-data #start-import { display: none; }
   .report-tabs { flex-direction: row; }
   .report-tab-h { height: 38px; gap: 8px; }
   .main { border-radius: 18px 18px 0 0; }
@@ -674,7 +678,7 @@ body.is-dragging-file .drag-veil { display: grid; }
   [role="dialog"] > .panel-2 { padding: 16px; }
   .print-preview-toolbar .icon { display: none; }
 }
-@media (hover: none) { .th-btn, .edit-row, .row-delete-btn { opacity: 1; } }
+@media (hover: none) { .th-btn, .edit-row, .row-delete-btn { opacity: 1; } .paste-hint { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }
@@ -1952,6 +1956,9 @@ PH.store = function() {
           db.close();
           dbPromise = null;
         };
+        db.onclose = function() {
+          dbPromise = null;
+        };
         settle({
           db: db,
           reason: null
@@ -1998,20 +2005,34 @@ PH.store = function() {
   function getLastDbError() {
     return lastDbError;
   }
-  function put(storeName, key, value) {
+  // Always settles: a full disk aborts the transaction without firing onerror.
+  function writeTx(storeName, op, work) {
     return openDb().then(function(db) {
       if (!db) return false;
       return new Promise(function(resolve) {
-        var tx = db.transaction(storeName, "readwrite");
-        tx.objectStore(storeName).put(value, key);
-        tx.oncomplete = function() {
-          resolve(true);
-        };
-        tx.onerror = function() {
-          captureDbError(tx.error, storeName, "put");
+        function fail(err) {
+          captureDbError(err, storeName, op);
           resolve(false);
-        };
+        }
+        try {
+          var tx = db.transaction(storeName, "readwrite");
+          tx.oncomplete = function() {
+            resolve(true);
+          };
+          tx.onabort = function() {
+            fail(tx.error);
+          };
+          work(tx.objectStore(storeName));
+        } catch (err) {
+          if (err && err.name === "InvalidStateError") dbPromise = null;
+          fail(err);
+        }
       });
+    });
+  }
+  function put(storeName, key, value) {
+    return writeTx(storeName, "put", function(objStore) {
+      objStore.put(value, key);
     });
   }
   function get(storeName, key) {
@@ -2065,19 +2086,8 @@ PH.store = function() {
     });
   }
   function remove(storeName, key) {
-    return openDb().then(function(db) {
-      if (!db) return false;
-      return new Promise(function(resolve) {
-        var tx = db.transaction(storeName, "readwrite");
-        tx.objectStore(storeName).delete(key);
-        tx.oncomplete = function() {
-          resolve(true);
-        };
-        tx.onerror = function() {
-          captureDbError(tx.error, storeName, "remove");
-          resolve(false);
-        };
-      });
+    return writeTx(storeName, "remove", function(objStore) {
+      objStore.delete(key);
     });
   }
   var MAX_UNDO = 50;
@@ -2204,12 +2214,32 @@ PH.store = function() {
     scheduleAutosave();
     return entry.label;
   }
+  // Other open tabs pick up saved rows, unless they hold unsaved edits of their own.
+  var tabChannel = null;
+  try {
+    if (typeof BroadcastChannel === "function") tabChannel = new BroadcastChannel("daftar-rows");
+  } catch (e) {}
+  if (tabChannel) tabChannel.onmessage = function() {
+    if (saveRevision !== persistedRevision) return;
+    var revision = saveRevision;
+    get(STORES.sourceRows, "current").then(function(rows) {
+      if (!rows || saveRevision !== revision) return;
+      currentSourceRows = ensureUniqueRowIds(rows, "row-restored-");
+      undoStack = [];
+      redoStack = [];
+      rowsVersion++;
+      notify({
+        type: "rows-synced"
+      });
+    }).catch(function() {});
+  };
   function persistCurrentRevision() {
     var revision = saveRevision;
     var rowsToPersist = currentSourceRows;
     saveChain = saveChain.then(function() {
       return put(STORES.sourceRows, "current", rowsToPersist).then(function(ok) {
         if (ok && revision > persistedRevision) persistedRevision = revision;
+        if (ok && tabChannel) tabChannel.postMessage("saved");
         saveState = !ok ? "error" : persistedRevision === saveRevision ? "saved" : "pending";
         notify({
           type: "save-state",
@@ -2240,6 +2270,7 @@ PH.store = function() {
       saveTimer = null;
       return persistCurrentRevision();
     }
+    if (saveState === "error" && saveRevision > persistedRevision) return persistCurrentRevision();
     return saveChain;
   }
   function getSaveState() {
@@ -2267,24 +2298,13 @@ PH.store = function() {
     });
   }
   function mutateSettings(scope, mutator) {
-    return openDb().then(function(db) {
-      if (!db) return false;
-      return new Promise(function(resolve) {
-        var tx = db.transaction(STORES.settings, "readwrite");
-        var objStore = tx.objectStore(STORES.settings);
-        var req = objStore.get(scope);
-        req.onsuccess = function() {
-          var existing = req.result === undefined ? null : req.result;
-          var obj = mutator(existing);
-          if (obj !== null) objStore.put(obj, scope);
-        };
-        tx.oncomplete = function() {
-          resolve(true);
-        };
-        tx.onerror = function() {
-          resolve(false);
-        };
-      });
+    return writeTx(STORES.settings, "settings", function(objStore) {
+      var req = objStore.get(scope);
+      req.onsuccess = function() {
+        var existing = req.result === undefined ? null : req.result;
+        var obj = mutator(existing);
+        if (obj !== null) objStore.put(obj, scope);
+      };
     });
   }
   function saveSettings(scope, key, value) {
@@ -3747,7 +3767,8 @@ PH.validate = function() {
             value: suggestion,
             allowAll: true
           } : {
-            type: "manual"
+            type: "choice",
+            options: [ "set-undefined", "exclude-row" ]
           }
         });
       }
@@ -3764,7 +3785,8 @@ PH.validate = function() {
           foundValue: raw,
           message: "الصف " + displayRowNumber(row, rowIndex) + ' — "' + cfg.COLUMN_LABELS[key] + '" يحتوي على "' + raw + '" وليس رقمًا.',
           fix: {
-            type: "strip-non-numeric"
+            type: "choice",
+            options: [ "strip-non-numeric", "set-zero", "exclude-row" ]
           }
         });
       } else if ((key === "dispensed" || key === "price") && val !== null && val < 0) {
@@ -3816,7 +3838,7 @@ PH.validate = function() {
     }
     if (!isBlank(row.__importedDispensedValue) && !isBlank(row.dispensed) && !isBlank(row.price)) {
       var computed = row.__computedDispensedValueFloat;
-      if (Math.abs(computed - row.__importedDispensedValue) > .005) {
+      if (!isBlank(computed) && Math.abs(computed - row.__importedDispensedValue) > .005) {
         problems.push({
           code: "VALUE_MISMATCH",
           severity: SEVERITY.VALUE_MISMATCH,
@@ -4120,8 +4142,22 @@ PH.importer = function() {
     });
     return suggestions;
   }
+  // Judged on the first line only, so a stray ";" inside a drug name cannot split the file.
+  function detectDelimiter(text) {
+    var firstLine = (/[^\r\n]*\S[^\r\n]*/.exec(text) || [ "" ])[0];
+    var best = ",";
+    var bestCount = firstLine.split(",").length;
+    [ ";", "\t" ].forEach(function(candidate) {
+      var count = firstLine.split(candidate).length;
+      if (count > bestCount) {
+        best = candidate;
+        bestCount = count;
+      }
+    });
+    return best;
+  }
   function parseClipboardText(text) {
-    var delimiter = text.indexOf("\t") !== -1 ? "\t" : text.indexOf(";") !== -1 ? ";" : ",";
+    var delimiter = detectDelimiter(text);
     var wb = readWorkbookFromText(text, delimiter);
     return wb;
   }
@@ -4141,6 +4177,7 @@ PH.importer = function() {
     extractRows,
     detectVerticalMerges,
     detectMergeFillSuggestions,
+    detectDelimiter,
     parseClipboardText,
     fileExtensionOf,
     coerceField,
@@ -4186,6 +4223,19 @@ PH.average = function() {
       rowValueSum: a.rowValueSum + b.rowValueSum
     };
   }
+  function absorbPriceAcc(target, b) {
+    target.wq += b.wq;
+    target.wqp += b.wqp;
+    target.sp += b.sp;
+    target.n += b.n;
+    if (b.min !== null && (target.min === null || b.min < target.min)) target.min = b.min;
+    if (b.max !== null && (target.max === null || b.max > target.max)) target.max = b.max;
+    b.keys.forEach(function(k) {
+      target.keys.add(k);
+    });
+    target.filledN += b.filledN;
+    target.rowValueSum += b.rowValueSum;
+  }
   function addRowToPriceAcc(acc, priceScaled, weightScaled, wasFilled) {
     var w = weightScaled === undefined || weightScaled === null ? 0n : weightScaled;
     var single = {
@@ -4229,7 +4279,7 @@ PH.average = function() {
       var priceScaled = blk.toBigInt(reports.scalePrice(row.price));
       var weightScaled = isZero ? 1n : blk.toBigInt(reports.scaleQty(weightRaw));
       var wasFilled = !!(row.__filled && row.__filled[weightField]);
-      acc = addRowToPriceAcc(acc, priceScaled, weightScaled, wasFilled);
+      absorbPriceAcc(acc, addRowToPriceAcc(emptyPriceAcc(), priceScaled, weightScaled, wasFilled));
     });
     return acc;
   }
@@ -4265,7 +4315,7 @@ PH.average = function() {
     }, reports.textAsc("name") ]);
     var grandAcc = emptyPriceAcc();
     sorted.forEach(function(r) {
-      grandAcc = mergePriceAcc(grandAcc, r.__acc);
+      absorbPriceAcc(grandAcc, r.__acc);
     });
     var grandTotal = {
       name: "الإجمالي",
@@ -4777,6 +4827,7 @@ PH.viewTable = function() {
         }).map(function(b) {
           return b.__value;
         });
+        if (!selected.length) return;
         if (opts.onFilterChange) opts.onFilterChange(column, selected, optionValues.length);
       }
       if (optionValues.length > 8) {
@@ -4822,7 +4873,6 @@ PH.viewTable = function() {
           checkboxes.forEach(function(b) {
             b.checked = false;
           });
-          emitChange();
         });
         headerRow.appendChild(selectAllBtn);
         headerRow.appendChild(selectNoneBtn);
@@ -7196,22 +7246,19 @@ PH.exporter = function() {
     var sep = separator || ",";
     var labels = labelOverrides || {};
     var decimalsFor = decimalsOverride || {};
+    function textCell(s) {
+      if (/^[\s\u0000-\u001F]*[=+\-@]/.test(s)) s = "'" + s;
+      return s.indexOf(sep) !== -1 || /["\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
     var lines = [ columns.map(function(c) {
-      return labels[c] || cfg.COLUMN_LABELS[c] || c;
+      return textCell(String(labels[c] || cfg.COLUMN_LABELS[c] || c));
     }).join(sep) ];
     rows.forEach(function(row) {
       var line = columns.map(function(c) {
         var v = row[c];
         if (v === null || v === undefined) return "";
         if (typeof v === "bigint") return PH.blocks.formatScaled(v, decimalsFor[c] !== undefined ? decimalsFor[c] : cfg.decimalsForColumn(c), false);
-        var s = String(v);
-        if (typeof v === "string" && /^[\s\u0000-\u001F]*[=+\-@]/.test(s)) {
-          s = "'" + s;
-        }
-        if (s.indexOf(sep) !== -1 || s.indexOf('"') !== -1 || s.indexOf("\n") !== -1) {
-          s = '"' + s.replace(/"/g, '""') + '"';
-        }
-        return s;
+        return typeof v === "string" ? textCell(v) : String(v);
       }).join(sep);
       lines.push(line);
     });
@@ -8992,7 +9039,7 @@ function prepareWorkspace(wrap,zone,template,manual,demo){
   const ledgerArt = '<svg class="ledger-art" viewBox="0 0 210 126" fill="none" stroke-linecap="round" aria-hidden="true"><path class="rule" d="M8 24h194M8 50h194M8 76h194M8 102h194"/><g stroke-width="22"><path class="mark-a" pathLength="1" d="M94 22c23 12 38 27 38 46"/><path class="mark-b" pathLength="1" d="M132 68c0 25-11 34-27 34H70"/></g></svg>';
   wrap.className='landing';
   wrap.innerHTML=`<header><h1 id="empty-hero-title">ابدأ من كشف الصرف</h1><p>استورد الملف أو أدخل البيانات يدويًا، وتُبنى تقارير الصيدلية تلقائيًا.</p></header>`;
-  zone.node.innerHTML=`${ledgerArt}<strong>اسحب ملف كشف الصرف هنا</strong><span>يدعم ملفات <bdi>Excel (.xlsx, .xls, .xlsm)</bdi> و <bdi>CSV</bdi></span><span class="choose">${icon('M12 15V3m-5 5 5-5 5 5M4 14v5q0 2 2 2h12q2 0 2-2v-5')}اختر ملفًا</span><small>أو الصق البيانات باستخدام <kbd dir="ltr">Ctrl + V</kbd></small>`;
+  zone.node.innerHTML=`${ledgerArt}<strong>اسحب ملف كشف الصرف هنا</strong><span>يدعم ملفات <bdi>Excel (.xlsx, .xls, .xlsm)</bdi> و <bdi>CSV</bdi></span><span class="choose">${icon('M12 15V3m-5 5 5-5 5 5M4 14v5q0 2 2 2h12q2 0 2-2v-5')}اختر ملفًا</span><small class="paste-hint">أو الصق البيانات باستخدام <kbd dir="ltr">Ctrl + V</kbd></small>`;
   const cards=document.createElement('div');cards.className='paths';
   function card(btn,title,desc,path){
     btn.className='path-card';
@@ -10059,6 +10106,7 @@ PH.app = function() {
           return;
         }
         store.undo();
+        toast.remove();
       });
       toast.appendChild(undoBtn);
     }
@@ -11124,6 +11172,13 @@ PH.app = function() {
       form.appendChild(wrap);
     });
     host.append(header, form);
+    host.addEventListener("keydown", function(e) {
+      if (e.key !== "Escape" || PH.popover.isAnyOpen()) return;
+      e.stopPropagation();
+      inspectorRowId = null;
+      renderInspector();
+      $("table-area").focus();
+    });
     host.__sync = function(row) {
       title.textContent = row.name || "صف بلا اسم";
       subtitle.textContent = "صف " + (sourceIndex().positions.get(row.id) + 1) + (util.isBlank(row.dispensedValue) ? "" : " · القيمة " + PH.format.cell(row.dispensedValue, "dispensedValue"));
@@ -11740,8 +11795,7 @@ PH.app = function() {
         var wb;
         if (ext === "csv") {
           var csvText = decodeTextBuffer(reader.result);
-          var delimiter = csvText.indexOf("\t") !== -1 ? "\t" : csvText.indexOf(";") !== -1 ? ";" : ",";
-          wb = importer.readWorkbookFromText(csvText, delimiter);
+          wb = importer.readWorkbookFromText(csvText, importer.detectDelimiter(csvText));
         } else wb = importer.readWorkbookFromArrayBuffer(reader.result);
         startImportFlow(wb);
       } catch (err) {
@@ -11943,7 +11997,7 @@ PH.app = function() {
         var commitBtn = el("button", {
           class: "btn btn--primary"
         }, [ text("استيراد " + wiz.rowsForCommit.length + " صف") ]);
-        commitBtn.disabled = !wiz.validation.canCommit;
+        commitBtn.disabled = !wiz.validation.canCommit || !wiz.rowsForCommit.length;
         if (!wiz.validation.canCommit) commitBtn.title = "يجب إصلاح أو استبعاد كل الصفوف التي بها أخطاء قبل الاستيراد";
         commitBtn.addEventListener("click", function() {
           confirmDialog({
@@ -11960,8 +12014,8 @@ PH.app = function() {
             if (!choice) return;
             var replace = choice === "replace";
             var nextRows = replace ? wiz.rowsForCommit : store.getSourceRows().concat(wiz.rowsForCommit);
-            store.setSourceRows(nextRows, replace ? "استبدال بالاستيراد" : "إضافة استيراد", replace);
-            showToast("تم استيراد " + wiz.validation.summary.validCount + " صف صالح، " + wiz.validation.summary.problemRowCount + " صف به مشكلة", !replace);
+            store.setSourceRows(nextRows, replace ? "استبدال بالاستيراد" : "إضافة استيراد");
+            showToast("تم استيراد " + wiz.validation.summary.validCount + " صف صالح، " + wiz.validation.summary.problemRowCount + " صف به مشكلة", true);
             removeDialog(overlay);
           });
         });
@@ -11986,9 +12040,10 @@ PH.app = function() {
         style: "display:grid; grid-template-columns:repeat(auto-fill, minmax(220px,1fr)); gap:var(--sp-4); margin-top:var(--sp-4);"
       });
       thumbs.forEach(function(t) {
-        var card = el("div", {
-          class: "panel-2",
-          style: "cursor:pointer; border-color:" + (t.name === wiz.sheetName ? "var(--ink)" : "var(--line)") + ";"
+        var card = el("button", {
+          class: "panel-2 sheet-card",
+          type: "button",
+          "aria-pressed": t.name === wiz.sheetName ? "true" : "false"
         });
         card.appendChild(el("div", {
           style: "font-weight:600;"
@@ -12030,6 +12085,8 @@ PH.app = function() {
       });
       wiz.sampleAoa.forEach(function(row, i) {
         var tr = el("tr", {
+          tabindex: "0",
+          "aria-selected": i === wiz.headerRowIndex ? "true" : "false",
           style: "cursor:pointer; background:" + (i === wiz.headerRowIndex ? "var(--ink-wash)" : "transparent") + "; border-bottom:1px solid var(--line);"
         });
         tr.appendChild(el("td", {
@@ -12045,6 +12102,11 @@ PH.app = function() {
           wiz.headerRowIndex = i;
           recomputeMapping();
           renderAll();
+        });
+        tr.addEventListener("keydown", function(e) {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          tr.click();
         });
         table.appendChild(tr);
       });
@@ -12102,6 +12164,9 @@ PH.app = function() {
           };
         }));
         var select = PH.ui.select(mappingOptions, wiz.mapping[c] || "", function(value) {
+          if (value) Object.keys(wiz.mapping).forEach(function(other) {
+            if (wiz.mapping[other] === value) wiz.mapping[other] = null;
+          });
           wiz.mapping[c] = value || null;
           recomputeExtraction();
           renderAll();
@@ -12146,7 +12211,13 @@ PH.app = function() {
         body.appendChild(row);
       });
     }
+    function refreshRowValue(row) {
+      var complete = !util.isBlank(row.dispensed) && !util.isBlank(row.price);
+      row.__computedDispensedValueFloat = complete ? row.dispensed * row.price : null;
+      row.dispensedValue = complete ? reports.scaleValueOf(row.dispensed, row.price) : null;
+    }
     function applyGroupFix(group, action) {
+      var unresolved = 0;
       if (action === "fill-down" || action === "fill-up") {
         var direction = action === "fill-down" ? "down" : "up";
         var columns = util.uniq(group.items.filter(function(p) {
@@ -12170,19 +12241,24 @@ PH.app = function() {
           if (!row) return;
           if (action === "exclude-row") {
             wiz.excludedRowIndexes[p.rowIndex] = true;
+          } else if (action === "set-undefined") {
+            row[p.column] = "غير محدد";
           } else if (action === "set-zero") {
             row[p.column] = 0;
           } else if (action === "strip-non-numeric") {
             if (!row.__raw || !(p.column in row.__raw)) return;
             var stripped = norm.parseNumber(String(row.__raw[p.column]).replace(/[^\d.,٠-٩\u066B\u066C-]/g, ""));
             row[p.column] = stripped;
+            if (stripped === null) unresolved++;
           } else if (action === "replace" && p.fix && p.fix.value) {
             row[p.column] = p.fix.value;
           } else if (action === "keep-one") {
             wiz.excludedRowIndexes[p.rowIndex] = true;
           }
+          if (p.column === "price" || p.column === "dispensed") refreshRowValue(row);
         });
       }
+      if (unresolved) showToast(unresolved + " قيمة لا تحتوي على رقم — صفّرها أو استبعد صفوفها", false);
       wiz.reviewDirty = true;
       revalidate();
       renderAll();
@@ -12239,6 +12315,8 @@ PH.app = function() {
               "fill-up": "تعبئة من الأسفل",
               "exclude-row": "استبعاد الصفوف",
               "set-zero": "تصفير القيمة",
+              "set-undefined": "تعيين «غير محدد»",
+              "strip-non-numeric": "إزالة الأحرف غير الرقمية",
               "keep-one": "الاحتفاظ بواحد فقط",
               "keep-both": "الاحتفاظ بالكل"
             }[opt] || opt;
@@ -12258,14 +12336,6 @@ PH.app = function() {
             applyGroupFix(g, "replace");
           });
           actions.appendChild(btn2);
-        } else if (g.sample.fix && g.sample.fix.type === "strip-non-numeric") {
-          var btn3 = el("button", {
-            class: "btn btn--secondary"
-          }, [ text("إزالة الأحرف غير الرقمية") ]);
-          btn3.addEventListener("click", function() {
-            applyGroupFix(g, "strip-non-numeric");
-          });
-          actions.appendChild(btn3);
         } else if (g.sample.fix && g.sample.fix.type === "scroll-to-mapping") {
           var btn4 = el("button", {
             class: "btn btn--secondary"
@@ -12285,10 +12355,36 @@ PH.app = function() {
   function startImportFlow(workbook) {
     openImportWizard(workbook);
   }
+  var SAMPLE_GROUPS = {
+    "Amaryl 10 T": "مضادات السكري",
+    "Panadol Extra": "مسكنات",
+    "Augmentin 1g": "مضادات حيوية",
+    "Concor 5mg": "القلب والضغط",
+    "Zantac Syrup": "الجهاز الهضمي",
+    "Ventolin Inhaler": "الجهاز التنفسي"
+  };
+  // Fills every optional column so the demo opens all eight reports.
+  function sampleRows() {
+    return PH.selftest.generateFixtureSource(20260701, 40).slice(0, 40).map(function(row, i) {
+      var dispensed = row.dispensed === null ? null : Math.max(1, Math.round(row.dispensed));
+      var price = Math.round(row.price * 4) / 4;
+      return Object.assign({}, row, {
+        budget: cfg.DIMENSIONS.budget[i % 3],
+        shift: cfg.DIMENSIONS.shift[i % 2],
+        dispense: cfg.DIMENSIONS.dispense[i % 4 === 3 ? 1 : 0],
+        month: i < 20 ? "2026-01" : "2026-02",
+        group: SAMPLE_GROUPS[row.name] || null,
+        dispensed,
+        price,
+        dispensedValue: dispensed === null ? null : reports.scaleValueOf(dispensed, price),
+        received: (dispensed || 0) + 5 + i % 4 * 5,
+        balance: row.balance === null ? null : Math.round(row.balance)
+      });
+    });
+  }
   function loadSampleData() {
     function proceed() {
-      var source = window.PH_FIXTURES && window.PH_FIXTURES.source || PH.selftest.generateFixtureSource(20260701, 40);
-      store.setSourceRows(source.slice(0, 40), "تحميل بيانات تجريبية", true);
+      store.setSourceRows(sampleRows(), "تحميل بيانات تجريبية", true);
     }
     if (!store.getSourceRows().length) { proceed(); return; }
     confirmDialog({
@@ -12852,7 +12948,7 @@ PH.app = function() {
     }).filter(function(v, i, a) {
       return v && a.indexOf(v) === i;
     });
-    var exportMonth = monthValues.length === 1 ? monthValues[0] : monthValues.length ? "متعدد" : "غير-محدد";
+    var exportMonth = state.activeMonth ? state.activeMonth : monthValues.length === 1 ? monthValues[0] : monthValues.length ? "متعدد" : "غير-محدد";
     var combos = matrix.nonEmpty(matrix.materialize(rows, state.dimensionGroups));
     var availableReports = cfg.REPORTS.slice().sort(function(a, b) {
       return a.order - b.order;
@@ -14111,7 +14207,7 @@ PH.app = function() {
         return;
       }
       confirmDialog({
-        message: "سيؤدي الاستعادة إلى استبدال البيانات الحالية. هل تريد المتابعة؟",
+        message: "ستؤدي الاستعادة إلى استبدال البيانات الحالية. هل تريد المتابعة؟",
         actions: [
           { label: "إلغاء", value: false, variant: "secondary" },
           { label: "استبدال", value: true, variant: "danger" }
@@ -14119,13 +14215,16 @@ PH.app = function() {
       }).then(function (confirmed) {
         if (!confirmed) return;
         try {
+        resetQueryState();
+        state.activeCombination = matrix.allValuesCombination();
         store.setSourceRows(payload.rows, "استعادة نسخة احتياطية", true);
         if (payload.settingsOverrides) {
           var restored = payload.settingsOverrides || {};
           var sanitizedGlobal = {};
-          if (restored.global && "rowsPerPage" in restored.global) {
-            sanitizedGlobal.rowsPerPage = PH.settings.sanitizeGlobal("rowsPerPage", restored.global.rowsPerPage);
-          }
+          GLOBAL_SETTING_FIELDS.concat("applyToPrintExport").forEach(function(field) {
+            if (restored.global && field in restored.global) sanitizedGlobal[field] = PH.settings.sanitizeGlobal(field, restored.global[field]);
+          });
+          if ("applyToPrintExport" in sanitizedGlobal) state.applyToPrintExport = sanitizedGlobal.applyToPrintExport;
           var sanitizedReport = {};
           Object.keys(restored.report || {}).forEach(function(rid) {
             if (!cfg.REPORTS_BY_ID[rid]) return;
@@ -14146,9 +14245,15 @@ PH.app = function() {
             linked: sanitizedLinked
           };
           state.settingsVersion++;
-          var writes = [ store.saveSettingsMulti("global", sanitizedGlobal) ];
-          Object.keys(sanitizedReport).forEach(function(rid) {
-            writes.push(store.saveSettingsMulti("report:" + rid, sanitizedReport[rid]));
+          // Replace each scope outright, or settings missing from the backup return on reload.
+          var replaceScope = function(scope, fields) {
+            return store.clearSettingsScope(scope).then(function() {
+              return store.saveSettingsMulti(scope, fields);
+            });
+          };
+          var writes = [ replaceScope("global", sanitizedGlobal) ];
+          Object.keys(cfg.REPORTS_BY_ID).forEach(function(rid) {
+            writes.push(replaceScope("report:" + rid, sanitizedReport[rid] || {}));
           });
           writes.push(store.saveSettings("meta", "linked", state.settingsOverrides.linked));
           Promise.all(writes).catch(function() {});
