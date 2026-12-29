@@ -359,9 +359,6 @@ PH.app = function() {
   function fieldWrap(labelText, controlEl) {
     return PH.ui.field(labelText, controlEl);
   }
-  function presetRow(presets, currentValue, onPick) {
-    return PH.ui.pillRow(presets, currentValue, onPick);
-  }
   function checkPrintGeometry(rowsPerPage, orientation) {
     return PH.paginate.assertGeometry(Object.assign({}, PH.print.DEFAULT_GEO, {
       rowsPerPage,
@@ -385,38 +382,9 @@ PH.app = function() {
   function openPharmacyProfileDialog() {
     var draft = Object.assign(defaultPharmacyProfile(), state.pharmacyProfile);
     var userDraft = Object.assign(defaultUserProfile(), state.userProfile);
-    var overlay = el("div", {
-      class: "drawer-overlay",
-      role: "dialog",
-      "aria-modal": "true",
-      "aria-label": "بيانات الصيدلية"
-    });
-    var drawer = el("div", {
-      class: "drawer"
-    });
-    overlay.appendChild(drawer);
-    overlay.addEventListener("click", function(e) {
-      if (e.target === overlay) removeDialog(overlay);
-    });
-    var header = el("div", {
-      class: "drawer__header"
-    }, [ el("div", {
-      class: "fs-title"
-    }, [ text("بيانات الصيدلية والمستخدم") ]) ]);
-    var closeBtn = el("button", {
-      class: "btn btn--ghost btn--icon",
-      type: "button",
-      "aria-label": "إغلاق"
-    }, [ text("✕") ]);
-    closeBtn.addEventListener("click", function() {
-      removeDialog(overlay);
-    });
-    header.appendChild(closeBtn);
-    drawer.appendChild(header);
-    var body = el("div", {
-      class: "drawer__body"
-    });
-    drawer.appendChild(body);
+    var built = buildDrawer("بيانات الصيدلية والمستخدم");
+    var overlay = built.overlay;
+    var body = built.body;
     function persistPharmacy(fields) {
       Object.assign(draft, fields);
       savePharmacyProfile(fields);
@@ -669,38 +637,9 @@ PH.app = function() {
     render();
   }
   function openSavedViewsDialog() {
-    var overlay = el("div", {
-      class: "drawer-overlay",
-      role: "dialog",
-      "aria-modal": "true",
-      "aria-label": "العروض المحفوظة"
-    });
-    var drawer = el("div", {
-      class: "drawer"
-    });
-    overlay.appendChild(drawer);
-    overlay.addEventListener("click", function(e) {
-      if (e.target === overlay) removeDialog(overlay);
-    });
-    var header = el("div", {
-      class: "drawer__header"
-    }, [ el("div", {
-      class: "fs-title"
-    }, [ text("العروض المحفوظة") ]) ]);
-    var closeBtn = el("button", {
-      class: "btn btn--ghost btn--icon",
-      type: "button",
-      "aria-label": "إغلاق"
-    }, [ text("✕") ]);
-    closeBtn.addEventListener("click", function() {
-      removeDialog(overlay);
-    });
-    header.appendChild(closeBtn);
-    drawer.appendChild(header);
-    var body = el("div", {
-      class: "drawer__body"
-    });
-    drawer.appendChild(body);
+    var built = buildDrawer("العروض المحفوظة");
+    var overlay = built.overlay;
+    var body = built.body;
     function buildBody() {
       body.innerHTML = "";
       var saveSec = drawerSection("حفظ العرض الحالي");
@@ -801,42 +740,55 @@ PH.app = function() {
     var repDef = cfg.REPORTS_BY_ID[reportId];
     if (!repDef) return;
     var supportsBlocking = repDef.defaults.blockSize !== null;
-    var overlay = el("div", {
-      class: "drawer-overlay",
-      role: "dialog",
-      "aria-modal": "true",
-      "aria-label": "الإعدادات"
-    });
-    var drawer = el("div", {
-      class: "drawer"
-    });
-    overlay.appendChild(drawer);
-    overlay.addEventListener("click", function(e) {
-      if (e.target === overlay) removeDialog(overlay);
-    });
-    var header = el("div", {
-      class: "drawer__header"
-    }, [ el("div", {
-      class: "fs-title"
-    }, [ text("الإعدادات") ]) ]);
-    var closeBtn = el("button", {
-      class: "btn btn--ghost btn--icon",
-      type: "button",
-      "aria-label": "إغلاق"
-    }, [ text("✕") ]);
-    closeBtn.addEventListener("click", function() {
-      removeDialog(overlay);
-    });
-    header.appendChild(closeBtn);
-    drawer.appendChild(header);
-    var body = el("div", {
-      class: "drawer__body"
-    });
-    drawer.appendChild(body);
+    var built = buildDrawer("الإعدادات");
+    var overlay = built.overlay;
+    var body = built.body;
+    overlay.classList.add("drawer-overlay--clear");
+    var syncers = [];
+    function sync() {
+      var settings = resolveSettings(reportId);
+      syncers.forEach(function(fn) {
+        fn(settings);
+      });
+    }
     function onSettingsMutated() {
-      var tableArea = $("table-area");
-      if (tableArea) renderTableArea(tableArea);
-      buildBody();
+      render();
+      sync();
+    }
+    function addChoice(host, label, items, read, onPick) {
+      var control = PH.ui.segmented(label, items, null, onPick);
+      syncers.push(function(settings) {
+        control.set(read(settings));
+      });
+      var wrap = fieldWrap(label, control);
+      host.appendChild(wrap);
+      return wrap;
+    }
+    function addSwitch(host, label, read, onToggle) {
+      var control = switchRow(label, false, onToggle);
+      control.classList.add("setting-row");
+      syncers.push(function(settings) {
+        control.setAttribute("aria-checked", read(settings) ? "true" : "false");
+      });
+      host.appendChild(control);
+      return control;
+    }
+    function addNote(host, read) {
+      var note = el("div", {
+        class: "setting-note"
+      });
+      syncers.push(function(settings) {
+        note.textContent = read(settings) || "";
+      });
+      host.appendChild(note);
+    }
+    function asItems(values) {
+      return values.map(function(value) {
+        return {
+          value,
+          label: String(value)
+        };
+      });
     }
     function onSettingChange(field, value) {
       var settings = resolveSettings(reportId);
@@ -846,6 +798,7 @@ PH.app = function() {
         var geoCheck = checkPrintGeometry(rowsPerPage, orientation);
         if (!geoCheck.ok) {
           showToast("هذا الإعداد كبير جدًا ليُطبع بوضوح على الصفحة", false);
+          sync();
           return;
         }
         var otherOrientation = orientation === "portrait" ? "landscape" : "portrait";
@@ -867,203 +820,203 @@ PH.app = function() {
       applySettingChange("report", reportId, fields);
       onSettingsMutated();
     }
-    function buildBody() {
-      body.innerHTML = "";
-      var settings = resolveSettings(reportId);
-      var pageSec = drawerSection("الصفحة والطباعة — " + repDef.label);
-      if (state.settingsOverrides.report[reportId] && Object.keys(state.settingsOverrides.report[reportId]).length) {
-        pageSec.appendChild(el("div", {
-          class: "fs-caption",
-          style: "color:var(--brass);"
-        }, [ text("هذا التقرير يتجاوز الإعدادات العامة.") ]));
-      }
-      pageSec.appendChild(fieldWrap("عدد الصفوف في الصفحة", presetRow(cfg.ROWS_PER_PAGE_PRESETS, settings.rowsPerPage, function(v) {
-        onSettingChange("rowsPerPage", v);
-      })));
-      var orientRow = el("div", {
-        class: "row",
-        style: "gap:var(--sp-1);"
+    var pageSec = drawerSection("الصفحة والطباعة · " + repDef.label);
+    addChoice(pageSec, "عدد الصفوف في الصفحة", asItems(cfg.ROWS_PER_PAGE_PRESETS), function(s) {
+      return s.rowsPerPage;
+    }, function(v) {
+      onSettingChange("rowsPerPage", v);
+    });
+    addNote(pageSec, function(s) {
+      var pages = PH.settings.estimatedPageCount(computeSheetFor(reportId, combination).rows.length, s.rowsPerPage);
+      var custom = Object.keys(state.settingsOverrides.report[reportId] || {}).length;
+      return "~" + pages + " صفحة عند الطباعة" + (custom ? " · إعدادات خاصة بهذا التقرير" : "");
+    });
+    addChoice(pageSec, "اتجاه الطباعة", [ {
+      value: "portrait",
+      label: "عمودي"
+    }, {
+      value: "landscape",
+      label: "أفقي"
+    } ], function(s) {
+      return s.printOrientation;
+    }, function(v) {
+      onSettingChange("printOrientation", v);
+    });
+    addSwitch(pageSec, "إظهار حدود الصفحات في الجدول", function(s) {
+      return s.showPageMarkers !== false;
+    }, function(v) {
+      onSettingChange("showPageMarkers", v);
+    });
+    addSwitch(pageSec, "تطبيق الفرز والتصفية والبحث على الطباعة والتصدير", function() {
+      return state.applyToPrintExport;
+    }, function(v) {
+      state.applyToPrintExport = v;
+      store.saveSettingsMulti("global", {
+        applyToPrintExport: v
+      }).catch(function() {});
+      onSettingsMutated();
+    });
+    var calibrateBtn = el("button", {
+      class: "btn btn--secondary",
+      type: "button"
+    }, [ text("معايرة الطباعة") ]);
+    calibrateBtn.addEventListener("click", function() {
+      removeDialog(overlay);
+      openPrintPreview({
+        openCalibration: true
       });
-      [ [ "portrait", "عمودي" ], [ "landscape", "أفقي" ] ].forEach(function(pair) {
-        var obtn = el("button", {
-          class: "pill",
-          type: "button",
-          "aria-pressed": settings.printOrientation === pair[0] ? "true" : "false"
-        }, [ text(pair[1]) ]);
-        obtn.addEventListener("click", function() {
-          onSettingChange("printOrientation", pair[0]);
-        });
-        orientRow.appendChild(obtn);
+    });
+    pageSec.appendChild(calibrateBtn);
+    body.appendChild(pageSec);
+    var printable = cfg.printableColumns(repDef.columns);
+    if (printable.length > 1) {
+      var colsSec = drawerSection("الأعمدة الظاهرة");
+      var colsHost = el("div", {
+        class: "column-chips"
       });
-      pageSec.appendChild(fieldWrap("اتجاه الطباعة", orientRow));
-      pageSec.appendChild(switchRow("إظهار حدود الصفحات في الجدول", settings.showPageMarkers !== false, function(v) {
-        onSettingChange("showPageMarkers", v);
-      }));
-      var pageCount = PH.settings.estimatedPageCount(computeSheetFor(reportId, combination).rows.length, settings.rowsPerPage);
-      pageSec.appendChild(el("div", {
-        class: "fs-caption text-soft"
-      }, [ text("~" + pageCount + " صفحة عند الطباعة") ]));
-      pageSec.appendChild(switchRow("تطبيق الفرز/التصفية/البحث الحالي على الطباعة والتصدير", !!state.applyToPrintExport, function(v) {
-        state.applyToPrintExport = v;
-        store.saveSettingsMulti("global", {
-          applyToPrintExport: v
-        }).catch(function() {});
+      function setHiddenColumns(next) {
+        if (next.length) state.hiddenColumns[reportId] = next; else delete state.hiddenColumns[reportId];
+        store.saveSettings("meta", "hiddenColumns", state.hiddenColumns).catch(function() {});
         onSettingsMutated();
-      }));
-      var calibrateEntryBtn = el("button", {
-        class: "btn btn--tertiary",
-        type: "button",
-        style: "align-self:flex-start;"
-      }, [ text("معايرة الطباعة") ]);
-      calibrateEntryBtn.addEventListener("click", function() {
-        openPrintPreview({
-          openCalibration: true
-        });
-      });
-      pageSec.appendChild(calibrateEntryBtn);
-      body.appendChild(pageSec);
-      var printable = cfg.printableColumns(repDef.columns);
-      if (printable.length > 1) {
-        var colsSec = drawerSection("الأعمدة");
-        var hidden = state.hiddenColumns[reportId] || [];
-        var visibleCount = printable.length - hidden.length;
-        var colsHost = el("div", {
-          style: "display:flex; flex-direction:column; gap:4px;"
-        });
-        printable.forEach(function(c) {
-          var isHidden = hidden.indexOf(c) !== -1;
-          var row = el("label", {
-            class: "row",
-            style: "gap:var(--sp-2); align-items:center; font-size:var(--fs-caption); cursor:pointer;"
-          });
-          var cb = el("input", {
-            type: "checkbox"
-          });
-          cb.checked = !isHidden;
-          if (!isHidden && visibleCount <= 1) cb.disabled = true;
-          cb.addEventListener("change", function() {
-            var next = (state.hiddenColumns[reportId] || []).slice();
-            if (cb.checked) next = next.filter(function(x) {
-              return x !== c;
-            }); else if (next.indexOf(c) === -1) next.push(c);
-            if (next.length >= printable.length) {
-              showToast("لا يمكن إخفاء كل الأعمدة", false);
-              cb.checked = true;
-              return;
-            }
-            state.hiddenColumns[reportId] = next;
-            store.saveSettings("meta", "hiddenColumns", state.hiddenColumns).catch(function() {});
-            onSettingsMutated();
-          });
-          row.appendChild(cb);
-          row.appendChild(el("span", {}, [ text(cfg.COLUMN_LABELS[c] || c) ]));
-          colsHost.appendChild(row);
-        });
-        colsSec.appendChild(colsHost);
-        if (hidden.length) {
-          var showAllBtn = el("button", {
-            class: "btn btn--tertiary",
-            type: "button"
-          }, [ text("إظهار كل الأعمدة") ]);
-          showAllBtn.addEventListener("click", function() {
-            delete state.hiddenColumns[reportId];
-            store.saveSettings("meta", "hiddenColumns", state.hiddenColumns).catch(function() {});
-            onSettingsMutated();
-          });
-          colsSec.appendChild(showAllBtn);
-        }
-        body.appendChild(colsSec);
       }
-      if (supportsBlocking || reportId === "movingAverage") {
-        var advOpen = state.settingsPanelAdvancedOpen === true;
-        var advSec = drawerSection(null);
-        var advBtn = el("button", {
-          class: "btn btn--tertiary",
-          type: "button",
-          style: "align-self:flex-start;"
-        }, [ text((advOpen ? "▾ " : "◂ ") + "متقدم") ]);
-        advBtn.addEventListener("click", function() {
-          state.settingsPanelAdvancedOpen = !advOpen;
-          buildBody();
+      printable.forEach(function(c) {
+        var chip = el("button", {
+          class: "column-chip",
+          type: "button"
+        }, [ text(cfg.COLUMN_LABELS[c] || c) ]);
+        chip.addEventListener("click", function() {
+          var hidden = state.hiddenColumns[reportId] || [];
+          var next = hidden.indexOf(c) !== -1 ? hidden.filter(function(x) {
+            return x !== c;
+          }) : hidden.concat([ c ]);
+          if (next.length >= printable.length) {
+            showToast("لا يمكن إخفاء كل الأعمدة", false);
+            return;
+          }
+          setHiddenColumns(next);
         });
-        advSec.appendChild(advBtn);
-        if (advOpen && reportId === "movingAverage") {
-          var windowInput = el("input", { class: "input", type: "number", min: "0", step: "1", style: "max-width:120px;" });
-          windowInput.value = settings.windowSize || 0;
-          windowInput.addEventListener("change", function() { onSettingChange("windowSize", windowInput.value); });
-          advSec.appendChild(fieldWrap("نافذة المتوسط (عدد آخر عمليات التوريد، ٠ = بلا حد)", windowInput));
-        }
-        if (advOpen && supportsBlocking) {
-          advSec.appendChild(switchRow("استخدم حجم كتلة مختلف عن حجم الصفحة", settings.linked === false, function(v) {
-            applyLinkedSettingChange(reportId, !v);
-            onSettingsMutated();
-          }));
-          if (settings.linked === false) {
-            advSec.appendChild(fieldWrap("حجم الكتلة", presetRow(cfg.BLOCK_SIZE_PRESETS, settings.blockSize, function(v) {
-              onSettingChange("blockSize", v);
-            })));
-          }
-          if (PH.settings.isDivergent(settings)) {
-            advSec.appendChild(el("div", {
-              class: "fs-caption",
-              style: "color:var(--brass);"
-            }, [ text("حجم الكتلة يختلف عن عدد صفوف الصفحة.") ]));
-          }
-          var modeRow = el("div", {
-            class: "row",
-            style: "gap:var(--sp-1); flex-wrap:wrap;"
-          });
-          [ [ "none", "بدون" ], [ "block", "تراكم لكل كتلة" ], [ "running", "تراكم مستمر" ] ].forEach(function(pair) {
-            var btn = el("button", {
-              class: "pill",
-              type: "button",
-              "aria-pressed": settings.cumulativeMode === pair[0] ? "true" : "false"
-            }, [ text(pair[1]) ]);
-            btn.addEventListener("click", function() {
-              onSettingChange("cumulativeMode", pair[0]);
-            });
-            modeRow.appendChild(btn);
-          });
-          advSec.appendChild(fieldWrap("نمط التراكم", modeRow));
-          if (settings.cumulativeMode !== "none") {
-            advSec.appendChild(switchRow("إظهار إجمالي الكتلة الجزئية الأخيرة", !!settings.showPartialBlockTotal, function(v) {
-              onSettingChange("showPartialBlockTotal", v);
-            }));
-          }
-        }
-        body.appendChild(advSec);
-      }
-      var actionsSec = el("div", {
-        style: "display:flex; flex-direction:column; gap:var(--sp-2); padding-top:var(--sp-3); border-top:1px solid var(--line);"
+        syncers.push(function() {
+          var hidden = state.hiddenColumns[reportId] || [];
+          chip.setAttribute("aria-pressed", hidden.indexOf(c) === -1 ? "true" : "false");
+        });
+        colsHost.appendChild(chip);
       });
-      var resetBtn = el("button", {
+      colsSec.appendChild(colsHost);
+      var showAllBtn = el("button", {
         class: "btn btn--tertiary",
         type: "button"
-      }, [ text("إعادة ضبط هذا التقرير للافتراضي") ]);
-      resetBtn.addEventListener("click", function() {
-        resetSettingsScope("report", reportId).then(onSettingsMutated);
+      }, [ text("إظهار كل الأعمدة") ]);
+      showAllBtn.addEventListener("click", function() {
+        setHiddenColumns([]);
       });
-      actionsSec.appendChild(resetBtn);
-      var applyAllBtn = el("button", {
-        class: "btn btn--tertiary",
-        type: "button"
-      }, [ text("طبّق هذه الإعدادات على كل التقارير") ]);
-      applyAllBtn.addEventListener("click", function() {
-        var current = resolveSettings(reportId);
-        applySettingsToAllReports({
-          rowsPerPage: current.rowsPerPage,
-          showPageMarkers: current.showPageMarkers,
-          printOrientation: current.printOrientation
-        }).then(function() {
-          showToast("تم تطبيق الإعدادات على كل التقارير");
+      syncers.push(function() {
+        showAllBtn.hidden = !(state.hiddenColumns[reportId] || []).length;
+      });
+      colsSec.appendChild(showAllBtn);
+      body.appendChild(colsSec);
+    }
+    if (supportsBlocking || reportId === "movingAverage") {
+      var advSec = el("details", {
+        class: "drawer__section"
+      }, [ el("summary", {}, [ text("متقدم") ]) ]);
+      advSec.open = state.settingsPanelAdvancedOpen;
+      advSec.addEventListener("toggle", function() {
+        state.settingsPanelAdvancedOpen = advSec.open;
+      });
+      if (reportId === "movingAverage") {
+        var windowInput = el("input", {
+          class: "input",
+          type: "number",
+          min: "0",
+          step: "1"
+        });
+        windowInput.addEventListener("change", function() {
+          onSettingChange("windowSize", windowInput.value);
+        });
+        syncers.push(function(s) {
+          windowInput.value = s.windowSize || 0;
+        });
+        advSec.appendChild(fieldWrap("نافذة المتوسط (عدد آخر عمليات التوريد، ٠ = بلا حد)", windowInput));
+      }
+      if (supportsBlocking) {
+        addChoice(advSec, "نمط التراكم", [ {
+          value: "none",
+          label: "بدون"
+        }, {
+          value: "block",
+          label: "لكل كتلة"
+        }, {
+          value: "running",
+          label: "مستمر"
+        } ], function(s) {
+          return s.cumulativeMode;
+        }, function(v) {
+          onSettingChange("cumulativeMode", v);
+        });
+        var partialSwitch = addSwitch(advSec, "إظهار إجمالي الكتلة الجزئية الأخيرة", function(s) {
+          return s.showPartialBlockTotal;
+        }, function(v) {
+          onSettingChange("showPartialBlockTotal", v);
+        });
+        addSwitch(advSec, "حجم كتلة مختلف عن حجم الصفحة", function(s) {
+          return s.linked === false;
+        }, function(v) {
+          applyLinkedSettingChange(reportId, !v);
           onSettingsMutated();
         });
-      });
-      actionsSec.appendChild(applyAllBtn);
-      body.appendChild(actionsSec);
-      fadeRefresh(body);
+        var blockField = addChoice(advSec, "حجم الكتلة", asItems(cfg.BLOCK_SIZE_PRESETS), function(s) {
+          return s.blockSize;
+        }, function(v) {
+          onSettingChange("blockSize", v);
+        });
+        syncers.push(function(s) {
+          partialSwitch.hidden = s.cumulativeMode === "none";
+          blockField.hidden = s.linked !== false;
+        });
+        addNote(advSec, function(s) {
+          return PH.settings.isDivergent(s) ? "حجم الكتلة يختلف عن عدد صفوف الصفحة." : "";
+        });
+      }
+      body.appendChild(advSec);
     }
-    buildBody();
+    var themeSec = drawerSection("المظهر");
+    addChoice(themeSec, "الألوان", [ {
+      value: "light",
+      label: "فاتح"
+    }, {
+      value: "dark",
+      label: "داكن"
+    }, {
+      value: "system",
+      label: "تلقائي"
+    } ], getThemeMode, setThemeMode);
+    body.appendChild(themeSec);
+    var applyAllBtn = el("button", {
+      class: "btn btn--secondary",
+      type: "button"
+    }, [ text("تطبيق على كل التقارير") ]);
+    applyAllBtn.addEventListener("click", function() {
+      var current = resolveSettings(reportId);
+      applySettingsToAllReports({
+        rowsPerPage: current.rowsPerPage,
+        showPageMarkers: current.showPageMarkers,
+        printOrientation: current.printOrientation
+      }).then(function() {
+        showToast("تم تطبيق الإعدادات على كل التقارير");
+        onSettingsMutated();
+      });
+    });
+    var resetBtn = el("button", {
+      class: "btn btn--ghost",
+      type: "button"
+    }, [ text("إعادة الضبط") ]);
+    resetBtn.addEventListener("click", function() {
+      resetSettingsScope("report", reportId).then(onSettingsMutated);
+    });
+    built.drawer.appendChild(el("div", {
+      class: "drawer__footer"
+    }, [ applyAllBtn, resetBtn ]));
+    sync();
     registerDialog(overlay);
   }
   var activeToasts = Object.create(null);
@@ -1128,8 +1081,9 @@ PH.app = function() {
       if (reportId === "averagePrices") return average.computeAveragePrices(scoped, settings);
       if (reportId === "movingAverage") return average.computeMovingAverage(scoped, settings);
       if (reportId === "sourceRows") {
-        var sourceRows = state.sourceRowFilterIds && state.sourceRowFilterIds.length ? scoped.filter(function(row) {
-          return state.sourceRowFilterIds.indexOf(row.id) !== -1;
+        var linkedIds = state.sourceRowFilterIds && state.sourceRowFilterIds.length ? new Set(state.sourceRowFilterIds) : null;
+        var sourceRows = linkedIds ? scoped.filter(function(row) {
+          return linkedIds.has(row.id);
         }) : scoped;
         return {
           rows: sourceRows,
@@ -1166,10 +1120,23 @@ PH.app = function() {
     sortedReports.forEach(function(rep) {
       disabledMap[rep.id] = isReportDisabled(rep);
     });
-    var signature = state.activeReportId + "|" + JSON.stringify(disabledMap);
+    var signature = JSON.stringify(disabledMap);
     var panel = document.getElementById("main-content");
     if (panel) panel.setAttribute("aria-labelledby", "tab-" + state.activeReportId);
-    if (signature === reportTabsSignature && container.children.length) return;
+    if (signature === reportTabsSignature && container.children.length) {
+      Array.prototype.forEach.call(container.children, function(tab) {
+        var isActive = tab.id === "tab-" + state.activeReportId;
+        if (isActive === (tab.getAttribute("aria-selected") === "true")) return;
+        tab.setAttribute("aria-selected", isActive ? "true" : "false");
+        tab.tabIndex = isActive ? 0 : -1;
+        if (isActive) tab.scrollIntoView({
+          block: "nearest",
+          inline: "nearest",
+          behavior: "smooth"
+        });
+      });
+      return;
+    }
     reportTabsSignature = signature;
     container.innerHTML = "";
     var enabledReports = sortedReports.filter(function(rep) {
@@ -1182,6 +1149,7 @@ PH.app = function() {
       var tab = el("div", {
         class: "report-tab-h",
         id: "tab-" + rep.id,
+        "data-report": rep.id,
         role: "tab",
         "aria-selected": selected ? "true" : "false",
         "aria-disabled": disabled ? "true" : "false",
@@ -1868,7 +1836,14 @@ PH.app = function() {
       class: "card",
       id: "table-area"
     });
-    container.appendChild(tableArea);
+    container.appendChild(el("div", {
+      class: "work-area"
+    }, [ tableArea, el("aside", {
+      class: "inspector",
+      id: "inspector",
+      "aria-label": "تفاصيل الصف",
+      hidden: ""
+    }) ]));
     updateMainChrome(container);
     renderTableArea(tableArea);
     renderAuditPanel(container.querySelector(".audit-panel"));
@@ -1896,6 +1871,17 @@ PH.app = function() {
         render();
       });
       host.appendChild(drill);
+      var origin = cfg.REPORTS_BY_ID[drillOriginId];
+      if (origin) {
+        var back = el("button", {
+          class: "scope-chip",
+          type: "button"
+        }, [ text("العودة إلى " + origin.label) ]);
+        back.addEventListener("click", function() {
+          switchReport(origin.id);
+        });
+        host.appendChild(back);
+      }
     }
   }
   function updateMainChrome(container) {
@@ -1922,6 +1908,7 @@ PH.app = function() {
   }
   var tableController = null;
   var tableControllerKey = null;
+  var tableControllerReport = null;
   var tableControllerContainer = null;
   function visibleColumnsFor(reportId, columns) {
     return cfg.withoutHiddenColumns(columns, state.hiddenColumns[reportId]);
@@ -1933,100 +1920,221 @@ PH.app = function() {
     });
     return types;
   }
-  function openSourceRowEditor(original) {
-    var overlay = el("div", {
-      role: "dialog",
-      "aria-modal": "true",
-      "aria-label": "تعديل صف مصدر",
-      style: "position:fixed; inset:0; z-index:80; background:var(--scrim); display:flex; align-items:center; justify-content:center; padding:var(--sp-6);"
+  var sourceLookup = {
+    version: -1
+  };
+  function sourceIndex() {
+    var version = store.getRowsVersion();
+    if (sourceLookup.version !== version) {
+      var positions = new Map;
+      store.getSourceRows().forEach(function(row, i) {
+        positions.set(row.id, i);
+      });
+      sourceLookup = {
+        version,
+        positions,
+        distinct: {}
+      };
+    }
+    return sourceLookup;
+  }
+  function sourceRowById(id) {
+    var position = sourceIndex().positions.get(id);
+    return position === undefined ? null : store.getSourceRows()[position];
+  }
+  function sourceRowFor(row) {
+    if (row.isGrandTotal || row.isSubtotal) return null;
+    if (state.activeReportId === "sourceRows") return sourceRowById(row.id);
+    var ids = row.__ownIds || row.sourceIds || [];
+    return ids.length === 1 ? sourceRowById(ids[0]) : null;
+  }
+  function isEditableField(col) {
+    return !!cfg.FIELDS_BY_KEY[col] && col !== "dispensedValue";
+  }
+  function canEditCell(row, col) {
+    return isEditableField(col) && state.activeReportId !== "pages" && !!sourceRowFor(row);
+  }
+  function fieldText(sourceRow, col) {
+    var value = sourceRow ? sourceRow[col] : null;
+    return value === null || value === undefined ? "" : String(value);
+  }
+  function checkCell(col, value) {
+    if (value === "") return "";
+    var label = cfg.COLUMN_LABELS[col] || col;
+    if (cfg.DIMENSIONS[col]) return cfg.DIMENSIONS[col].indexOf(value) === -1 ? "اختر قيمة من قائمة «" + label + "»" : "";
+    if (!cfg.isNumericColumn(col)) return "";
+    var number = norm.parseNumber(value);
+    if (number === null) return "أدخل رقمًا في «" + label + "»";
+    return number < 0 && (col === "price" || col === "dispensed") ? "لا يمكن أن تكون قيمة «" + label + "» سالبة" : "";
+  }
+  function editSourceCell(sourceRow, col, value) {
+    var next = Object.assign({}, sourceRow, {
+      __raw: Object.assign({}, sourceRow.__raw)
     });
-    var panel = el("div", {
-      class: "panel-2",
-      style: "width:min(820px, 100%); max-height:90vh; overflow:auto; display:flex; flex-direction:column; gap:var(--sp-4);"
+    next.__raw[col] = value;
+    next[col] = importer.coerceField(col, value);
+    if (next.__filled && next.__filled[col]) {
+      next.__filled = Object.assign({}, next.__filled);
+      delete next.__filled[col];
+      if (!Object.keys(next.__filled).length) delete next.__filled;
+    }
+    if (col === "price" || col === "dispensed") {
+      next.dispensedValue = util.isBlank(next.price) || util.isBlank(next.dispensed) ? null : reports.scaleValueOf(next.dispensed, next.price);
+    }
+    store.replaceRow(sourceRow.id, next, "تعديل " + (cfg.COLUMN_LABELS[col] || col));
+  }
+  function suggestValues(col, queryText) {
+    var q = norm.arabicNormalize(queryText);
+    if (cfg.DIMENSIONS[col]) return cfg.DIMENSIONS[col].filter(function(value) {
+      return norm.arabicNormalize(value).indexOf(q) !== -1;
     });
-    panel.appendChild(el("div", {
-      class: "fs-title"
-    }, [ text("تعديل صف مصدر") ]));
-    panel.appendChild(el("div", {
-      class: "fs-caption text-soft"
-    }, [ text("عدّل الحقول ثم اضغط على حفظ التعديل أو Ctrl + Enter. تُحدّث التقارير تلقائيًا.") ]));
-    var form = el("div", {
-      style: "display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:var(--sp-3);"
+    if (cfg.isNumericColumn(col)) return [];
+    var distinct = sourceIndex().distinct;
+    if (!distinct[col]) distinct[col] = util.uniq(store.getSourceRows().map(function(row) {
+      return fieldText(row, col);
+    })).filter(Boolean);
+    var starts = [];
+    var contains = [];
+    distinct[col].forEach(function(value) {
+      if (value === queryText) return;
+      var at = norm.arabicNormalize(value).indexOf(q);
+      if (at === 0) starts.push(value); else if (at > 0) contains.push(value);
     });
-    var controls = {};
+    return starts.concat(contains).slice(0, 7);
+  }
+  function addRowInline() {
+    var rows = store.getSourceRows();
+    var last = rows.filter(function(row) {
+      return row.book !== cfg.TOTAL_ROW_MARKER;
+    }).pop() || {};
+    var row = {
+      id: "row-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7),
+      __raw: {}
+    };
     cfg.FIELDS.forEach(function(field) {
-      if (field.key === "dispensedValue") return;
+      row[field.key] = null;
+    });
+    cfg.DIMENSION_ORDER.forEach(function(dim) {
+      var scope = state.activeCombination[dim];
+      var inScope = scope.length === cfg.DIMENSIONS[dim].length || scope.indexOf(last[dim]) !== -1;
+      row[dim] = inScope ? last[dim] || null : scope[0];
+    });
+    row.month = state.activeMonth || last.month || null;
+    row.book = last.book || null;
+    row.serial = PH.viewEntry.nextSerial(rows, row.book);
+    if (isViewCustomized() || state.sourceRowFilterIds) resetQueryState();
+    store.setSourceRows(rows.concat([ row ]), "إضافة صف");
+    if (tableController) tableController.focusRow(row.id, "name", true);
+  }
+  function deleteSourceRow(row) {
+    store.setSourceRows(store.getSourceRows().filter(function(sourceRow) {
+      return sourceRow.id !== row.id;
+    }), "حذف صف مصدر", false);
+    showToast("تم حذف الصف", true);
+  }
+  var inspectorRowId = null;
+  function openInspector(row) {
+    inspectorRowId = row.id;
+    renderInspector();
+  }
+  function buildInspector(host) {
+    var controls = {};
+    var title = el("div", {
+      class: "inspector__title"
+    });
+    var subtitle = el("div", {
+      class: "fs-caption text-soft"
+    });
+    var header = el("div", {
+      class: "inspector__header"
+    }, [ el("div", {
+      class: "inspector__heading"
+    }, [ title, subtitle ]) ]);
+    [ [ "الصف السابق", "M6 15l6-6 6 6", function() {
+      tableController.stepRow(-1);
+    } ], [ "الصف التالي", "M6 9l6 6 6-6", function() {
+      tableController.stepRow(1);
+    } ], [ "إغلاق", "M6 6l12 12M18 6L6 18", function() {
+      inspectorRowId = null;
+      renderInspector();
+    } ] ].forEach(function(action) {
+      var btn = PH.dom.trustedSvg("button", {
+        class: "btn btn--ghost btn--icon",
+        type: "button",
+        title: action[0],
+        "aria-label": action[0]
+      }, '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + action[1] + '"></path></svg>');
+      btn.addEventListener("click", action[2]);
+      header.appendChild(btn);
+    });
+    var form = el("div", {
+      class: "inspector__body"
+    });
+    function save(key, value) {
+      var row = sourceRowById(inspectorRowId);
+      if (!row || value === fieldText(row, key)) return;
+      var error = checkCell(key, value);
+      if (error) {
+        showToast(error, false);
+        controls[key].value = fieldText(row, key);
+      } else editSourceCell(row, key, value);
+    }
+    cfg.FIELDS.forEach(function(field) {
+      if (!isEditableField(field.key)) return;
       var control;
       if (field.dimension) {
-        var dimOptions = [ {
+        control = PH.ui.select([ {
           value: "",
-          label: "غير محدد"
+          label: "—"
         } ].concat(cfg.DIMENSIONS[field.key].map(function(value) {
           return {
             value,
             label: value
           };
-        }));
-        control = PH.ui.select(dimOptions, original[field.key] || "", function() {});
+        })), "", function(value) {
+          save(field.key, value);
+        });
       } else {
         control = el("input", {
           class: "input",
-          type: field.type === "number" || field.type === "integer" ? "number" : "text"
+          type: "text",
+          autocomplete: "off",
+          inputmode: cfg.isNumericColumn(field.key) ? "decimal" : "text"
         });
-        control.value = original[field.key] === null || original[field.key] === undefined ? "" : original[field.key];
+        control.addEventListener("change", function() {
+          save(field.key, control.value.trim());
+        });
+        control.addEventListener("keydown", function(e) {
+          if (e.key === "Enter" && !e.isComposing) control.blur();
+        });
       }
+      control.id = "inspect-" + field.key;
       controls[field.key] = control;
-      form.appendChild(el("div", {
-        class: "field"
-      }, [ el("label", {}, [ text(field.header) ]), control ]));
+      var wrap = fieldWrap(field.header, control);
+      wrap.querySelector("label").htmlFor = control.id;
+      if (field.key === "name") wrap.classList.add("field--wide");
+      form.appendChild(wrap);
     });
-    panel.appendChild(form);
-    var actions = el("div", {
-      class: "row",
-      style: "justify-content:flex-start;"
-    });
-    var saveBtn = el("button", {
-      class: "btn btn--primary",
-      type: "button"
-    }, [ text("حفظ التعديل") ]);
-    var cancelBtn = el("button", {
-      class: "btn btn--secondary",
-      type: "button"
-    }, [ text("إلغاء") ]);
-    actions.appendChild(saveBtn);
-    actions.appendChild(cancelBtn);
-    panel.classList.add('row-editor');
-    panel.appendChild(actions);
-    overlay.appendChild(panel);
-    registerDialog(overlay);
-    panel.querySelectorAll('.field').forEach(function(field,i){
-      var input = field.querySelector('input,button,[role=combobox]');
-      if(input){input.id = input.id || 'edit-field-'+i;field.querySelector('label').htmlFor = input.id;}
-    });
-    panel.addEventListener('keydown',function(e){if ((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();saveBtn.click();}});
-    cancelBtn.addEventListener("click", function() {
-      removeDialog(overlay);
-    });
-    saveBtn.addEventListener("click", function() {
-      var invalid = Array.from(panel.querySelectorAll('input')).find(function(input){return input.validity.badInput;});
-      if(invalid){invalid.focus();showToast('تحقق من القيمة الرقمية');return;}
-      var next = Object.assign({}, original, {
-        __raw: Object.assign({}, original.__raw || {})
+    host.append(header, form);
+    host.__sync = function(row) {
+      title.textContent = row.name || "صف بلا اسم";
+      subtitle.textContent = "صف " + (sourceIndex().positions.get(row.id) + 1) + (util.isBlank(row.dispensedValue) ? "" : " · القيمة " + PH.format.cell(row.dispensedValue, "dispensedValue"));
+      Object.keys(controls).forEach(function(key) {
+        controls[key].value = fieldText(row, key);
       });
-      cfg.FIELDS.forEach(function(field) {
-        if (!controls[field.key]) return;
-        var raw = controls[field.key].value;
-        next.__raw[field.key] = raw;
-        next[field.key] = importer.coerceField(field.key, raw);
-      });
-      if (next.dispensed !== null && next.price !== null) next.dispensedValue = reports.scaleValueOf(next.dispensed, next.price); else next.dispensedValue = null;
-      store.setSourceRows(store.getSourceRows().map(function(row) {
-        return row.id === original.id ? next : row;
-      }), "تعديل صف مصدر", false);
-      removeDialog(overlay);
-      showToast("تم تعديل الصف");
-    });
-    controls.name && controls.name.focus();
+    };
+  }
+  function renderInspector() {
+    var host = $("inspector");
+    if (!host) return;
+    var row = inspectorRowId && state.activeReportId === "sourceRows" ? sourceRowById(inspectorRowId) : null;
+    host.hidden = !row;
+    if (!row) {
+      inspectorRowId = null;
+      return;
+    }
+    if (!host.__sync) buildInspector(host);
+    host.__sync(row);
   }
   var commandPaletteItemsCache = null;
   function commandPaletteItems() {
@@ -2147,10 +2255,17 @@ PH.app = function() {
     };
     return items;
   }
+  var drillOriginId = null;
   function openSourceRowsForIds(ids) {
     if (!ids || !ids.length) return;
+    if (state.activeReportId !== "sourceRows") drillOriginId = state.activeReportId;
     resetQueryState();
     state.activeReportId = "sourceRows";
+    if (ids.length === 1) {
+      render();
+      if (tableController) tableController.focusRow(ids[0], "name");
+      return;
+    }
     setSourceRowFilterIds(ids.slice());
     render();
     showToast("تم فتح " + ids.length + " صف مصدر مرتبط");
@@ -2272,10 +2387,14 @@ PH.app = function() {
       });
       return;
     }
+    var keepScroll = tableController && tableControllerContainer === container && tableControllerReport === repDef.id ? container.querySelector(".grid-scroller") : null;
+    var scrollTop = keepScroll ? keepScroll.scrollTop : 0;
     if (tableController) tableController.destroy();
     container.innerHTML = "";
+    tableControllerReport = repDef.id;
     tableControllerKey = newKey;
     tableControllerContainer = container;
+    var isSource = repDef.id === "sourceRows";
     tableController = PH.viewTable.createTable(container, {
       columns: tableColumns,
       filterRows: sheet.rows,
@@ -2284,24 +2403,34 @@ PH.app = function() {
       scopeRowIds,
       onToast: showToast,
       queryState: state.queryState,
-      onRowEdit: state.activeReportId === "sourceRows" ? openSourceRowEditor : null,
-      onRowDrilldown: state.activeReportId !== "sourceRows" ? openSourceRowsForIds : null,
-      onRowDelete: state.activeReportId === "sourceRows" ? function(row) {
-        confirmDialog({
-          message: "حذف هذا الصف من البيانات المصدر؟",
-          actions: [
-            { label: "إلغاء", value: false, variant: "secondary" },
-            { label: "حذف", value: true, variant: "danger" }
-          ]
-        }).then(function (confirmed) {
-          if (!confirmed) return;
-          store.setSourceRows(store.getSourceRows().filter(function(sourceRow) {
-            return sourceRow.id !== row.id;
-          }), "حذف صف مصدر", false);
-          showToast("تم حذف الصف", true);
-        });
+      canEdit: canEditCell,
+      editValue: function(row, col) {
+        return fieldText(sourceRowFor(row), col);
+      },
+      checkCell,
+      suggest: suggestValues,
+      onCellEdit: function(row, col, value) {
+        var sourceRow = sourceRowFor(row);
+        if (sourceRow) editSourceCell(sourceRow, col, value);
+      },
+      onSelect: function(row) {
+        if (inspectorRowId && row && row.id) openInspector(row);
+      },
+      onRowOpen: isSource ? openInspector : null,
+      onRowDrilldown: isSource ? null : openSourceRowsForIds,
+      onRowDelete: isSource ? deleteSourceRow : null,
+      onQuickAdd: isSource ? addRowInline : null,
+      rowNumber: isSource ? function(row) {
+        return sourceIndex().positions.get(row.id) + 1;
       } : null,
+      hint: isSource ? "اكتب مباشرة للتعديل · Enter للأسفل · Tab للتالي · Esc للإلغاء · Ctrl Z للتراجع" : repDef.id === "pages" || repDef.id === "groups" ? "نقر مزدوج لعرض الصفوف المصدرية" : "انقر الخلية مرتين لتعديلها · انقر القيمة مرتين لفتح صفها في المصدر",
       onSort: function(column, additive) {
+        if (column === "id") {
+          state.queryState.sortLevels = [];
+          updateMainChrome($("main-content"));
+          renderTableArea(container);
+          return;
+        }
         var levels = state.queryState.sortLevels.slice();
         var existingIdx = -1;
         for (var i = 0; i < levels.length; i++) if (levels[i].column === column) {
@@ -2329,6 +2458,7 @@ PH.app = function() {
           }
         }
         state.queryState.sortLevels = levels;
+        updateMainChrome($("main-content"));
         renderTableArea(container);
       },
       onFilterChange: function(column, selectedValues, totalCount) {
@@ -2343,10 +2473,13 @@ PH.app = function() {
           });
         }
         state.queryState.filters = filters;
+        updateMainChrome($("main-content"));
         renderTableArea(container);
+        renderAuditPanel($("stats-strip"));
       }
     });
     tableController.setRows(displayRows);
+    if (scrollTop) container.querySelector(".grid-scroller").scrollTop = scrollTop;
   }
   function grandTotalValueS(grandTotal) {
     if (grandTotal === undefined || grandTotal === null) return null;
@@ -3222,6 +3355,7 @@ PH.app = function() {
     ensureActiveReportEnabled();
     renderReportTabs($("report-tabs"));
     document.body.classList.toggle("no-data", !store.getSourceRows().length);
+    document.body.dataset.report = state.activeReportId;
     updateReportSwitcherDropdown();
     updateScopeButton();
     var sf = $("search-field");
@@ -3229,6 +3363,7 @@ PH.app = function() {
       sf.value = state.queryState.searchText || "";
     }
     renderMain($("main-content"));
+    renderInspector();
     var hasData = store.getSourceRows().length > 0;
     var printBtn = $("btn-print");
     var exportBtn = $("btn-export");
@@ -4720,6 +4855,7 @@ PH.app = function() {
         updateSaveStateEl();
         return;
       }
+      matrix.clearMemo();
       render();
     });
     document.getElementById("btn-add").addEventListener("click", openGuidedFormOverlay);

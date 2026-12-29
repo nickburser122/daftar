@@ -245,6 +245,28 @@ PH.store = function() {
     scheduleAutosave();
     return true;
   }
+  function replaceRow(id, nextRow, actionLabel) {
+    var index = currentSourceRows.findIndex(function(row) {
+      return row.id === id;
+    });
+    if (index === -1) return false;
+    undoStack.push({
+      rows: currentSourceRows,
+      label: actionLabel || "تعديل"
+    });
+    if (undoStack.length > MAX_UNDO) undoStack.shift();
+    redoStack = [];
+    var rows = currentSourceRows.slice();
+    rows[index] = nextRow;
+    currentSourceRows = rows;
+    rowsVersion++;
+    notify({
+      type: "rows-changed",
+      label: actionLabel
+    });
+    scheduleAutosave();
+    return true;
+  }
   function canUndo() {
     return undoStack.length > 0;
   }
@@ -311,7 +333,7 @@ PH.store = function() {
     saveTimer = setTimeout(function() {
       saveTimer = null;
       persistCurrentRevision();
-    }, 400);
+    }, 800);
   }
   function flushAutosave() {
     if (saveTimer) {
@@ -551,6 +573,7 @@ PH.store = function() {
     remove,
     getSourceRows,
     setSourceRows,
+    replaceRow,
     canUndo,
     canRedo,
     undo,

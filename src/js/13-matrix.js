@@ -90,6 +90,9 @@ PH.matrix = function() {
     memoCache.set(signature, result);
     return result;
   }
+  function clearMemo() {
+    memoCache.clear();
+  }
   function buildSignature(parts) {
     return parts.map(function(p) {
       return JSON.stringify(p === undefined ? null : p);
@@ -103,6 +106,7 @@ PH.matrix = function() {
     resolvePartition,
     allValuesCombination,
     computeMemoized,
+    clearMemo,
     buildSignature
   };
 }();

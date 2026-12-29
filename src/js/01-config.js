@@ -275,8 +275,8 @@ PH.config = function() {
     priceAvg: "السعر المتوسط",
     qty: "الكمية",
     variancePct: "نسبة التباين",
-    id: "المعرّف",
-    actions: "إجراء",
+    id: "#",
+    actions: "",
     movingAvg: "متوسط التكلفة",
     valueOut: "قيمة المنصرف بالتكلفة",
     negativeStock: "رصيد سالب"

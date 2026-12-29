@@ -353,6 +353,23 @@ PH.viewTable = function() {
     headerWrap.appendChild(headerTable);
     root.appendChild(headerWrap);
     root.appendChild(scroller);
+    if (opts.hint || opts.onQuickAdd) {
+      var foot = el("div", {
+        class: "grid-foot"
+      });
+      if (opts.onQuickAdd) {
+        var quickAdd = PH.dom.trustedSvg("button", {
+          class: "grid-foot__add",
+          type: "button"
+        }, '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg><span>صف جديد</span>');
+        quickAdd.addEventListener("click", opts.onQuickAdd);
+        foot.appendChild(quickAdd);
+      }
+      if (opts.hint) foot.appendChild(el("span", {
+        class: "grid-foot__hint"
+      }, [ text(opts.hint) ]));
+      root.appendChild(foot);
+    }
     container.innerHTML = "";
     container.appendChild(root);
     function toggleFillMenu(column, anchorEl) {
@@ -453,8 +470,36 @@ PH.viewTable = function() {
       store.setSourceRows(result.rows, "ملء الفراغات: " + (cfg.COLUMN_LABELS[column] || column));
       if (opts.onToast) opts.onToast("تم ملء " + result.filledCount + " خلية", true);
     }
+    function ownIds(row) {
+      return row.__ownIds || row.sourceIds || [];
+    }
+    function rowKey(row) {
+      if (!row || row.__pageBreak) return null;
+      if (row.id) return row.id;
+      if (row.isGrandTotal || row.isSubtotal) return null;
+      return ownIds(row)[0] || null;
+    }
+    function indexOfKey(key, hint) {
+      if (key === null) return -1;
+      if (rowKey(state.rows[hint]) === key) return hint;
+      for (var i = 0; i < state.rows.length; i++) if (rowKey(state.rows[i]) === key) return i;
+      return -1;
+    }
     function setRows(rows, moreOpts) {
+      finishEdit(false);
       state.rows = rows;
+      var sel = state.selection;
+      if (sel) {
+        var found = indexOfKey(sel.key, sel.rowIndex);
+        if (found === -1) {
+          found = Math.min(sel.rowIndex, rows.length - 1);
+          if (rows[found] && rows[found].__pageBreak) found = nextDataIndex(found, -1);
+        }
+        if (found < 0) state.selection = null; else {
+          sel.rowIndex = found;
+          sel.key = rowKey(rows[found]);
+        }
+      }
       if (moreOpts) {
         if (moreOpts.filterRows !== undefined) state.filterRows = moreOpts.filterRows;
         if (moreOpts.scopeRowIds !== undefined) state.scopeRowIds = moreOpts.scopeRowIds;
@@ -465,6 +510,32 @@ PH.viewTable = function() {
       renderWindow(true);
     }
     var lastFirstIdx = -1, lastLastIdx = -1, lastRowsRef = null;
+    var rendered = new Map;
+    function reconcile(next) {
+      rendered.forEach(function(entry, index) {
+        if (next.get(index) !== entry) entry.tr.remove();
+      });
+      var cursor = tbody.firstChild;
+      next.forEach(function(entry) {
+        if (entry.tr === cursor) cursor = cursor.nextSibling; else tbody.insertBefore(entry.tr, cursor);
+      });
+      rendered = next;
+      paintSelection();
+    }
+    function cellAt(rowIndex, col) {
+      var entry = rendered.get(rowIndex);
+      return entry ? entry.tr.querySelector('td[data-col="' + col + '"]') : null;
+    }
+    var paintedCell = null, paintedRow = null;
+    function paintSelection() {
+      if (paintedCell) paintedCell.classList.remove("cell--selected");
+      if (paintedRow) paintedRow.removeAttribute("aria-selected");
+      var sel = state.selection;
+      paintedCell = sel ? cellAt(sel.rowIndex, sel.column) : null;
+      paintedRow = paintedCell ? paintedCell.parentNode : null;
+      if (paintedCell) paintedCell.classList.add("cell--selected");
+      if (paintedRow) paintedRow.setAttribute("aria-selected", "true");
+    }
     function renderWindow(force) {
       var scrollTop = scroller.scrollTop;
       var viewportH = scroller.clientHeight || 600;
@@ -475,10 +546,16 @@ PH.viewTable = function() {
       lastLastIdx = lastIdx;
       lastRowsRef = state.rows;
       bodyTable.style.transform = "translateY(" + firstIdx * ROW_H + "px)";
-      var frag = document.createDocumentFragment();
+      var next = new Map;
       for (let i = firstIdx; i < lastIdx; i++) {
         let row = state.rows[i];
         if (!row) continue;
+        var known = rendered.get(i);
+        var number = opts.rowNumber && !row.__pageBreak ? opts.rowNumber(row) : null;
+        if (known && known.row === row && known.number === number) {
+          next.set(i, known);
+          continue;
+        }
         var kind = state.rowKind(row, i);
         var tr = el("tr", {
           style: "height:" + ROW_H + "px;",
@@ -494,10 +571,13 @@ PH.viewTable = function() {
             class: "page-break-row__caption"
           }, [ text("نهاية الصفحة " + (row.__pageBreakPage || "")) ]) ]);
           tr.appendChild(pbTd);
-          frag.appendChild(tr);
+          next.set(i, {
+            row,
+            tr,
+            number
+          });
           continue;
         }
-        if (opts.onRowEdit) tr.title = "نقر مزدوج للتعديل"; else if (opts.onRowDrilldown && row.sourceIds && row.sourceIds.length) tr.title = "نقر مزدوج لعرض الصفوف المصدرية";
         if (row.isGrandTotal) tr.classList.add("row-total"); else if (row.isSubtotal) tr.classList.add("row-subtotal");
         if (row.cumulative !== null && row.cumulative !== undefined) tr.classList.add("block-close");
         state.columns.forEach(function(col) {
@@ -507,12 +587,13 @@ PH.viewTable = function() {
             "data-col": col
           });
           if (col === "actions") {
-            td.appendChild(el("button", {
-              class: "btn btn--tertiary row-delete-btn",
+            td.appendChild(PH.dom.trustedSvg("button", {
+              class: "row-delete-btn",
               type: "button",
+              title: "حذف الصف",
               "aria-label": "حذف الصف",
               "data-row-delete": "1"
-            }, [ text("حذف") ]));
+            }, '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"></path></svg>'));
             tr.appendChild(td);
             return;
           }
@@ -522,48 +603,236 @@ PH.viewTable = function() {
             td.classList.add("cell--filled");
             td.title = "قيمة مملوءة تلقائيًا";
           }
-          if (state.selection && state.selection.column === col && (state.selection.rowId ? row.id === state.selection.rowId : state.selection.rowIndex === i)) {
-            state.selection.rowIndex = i;
-            td.classList.add("cell--selected");
-          }
-          var display = formatCell(val, col);
-          if (col === 'id' && opts.onRowEdit) {
-            var edit = el('button',{type:'button',class:'edit-row','aria-label':'تعديل الصف '+display,title:'تعديل الصف'});
-            edit.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"><path d="M17 3l4 4L8 20l-5 1 1-5zM14 6l4 4"/></svg>';
+          var display = col === "id" && number !== null ? String(number) : formatCell(val, col);
+          if (col === 'id' && opts.onRowOpen) {
+            var edit = el('button',{type:'button',class:'edit-row','aria-label':'فتح تفاصيل الصف '+display,title:'تفاصيل الصف'});
+            edit.innerHTML='<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 5v14"/></svg>';
             td.appendChild(edit);
           }
           td.appendChild(text(display));
           if (display && display.length > 14) td.title = td.title || display;
           tr.appendChild(td);
         });
-        frag.appendChild(tr);
+        next.set(i, {
+          row,
+          tr,
+          number
+        });
       }
-      tbody.textContent = "";
-      tbody.appendChild(frag);
+      reconcile(next);
     }
-    function rowAt(index) {
-      return state.rows[index];
+    function activateRow(row, col) {
+      if (!row || row.__pageBreak || !opts.onRowDrilldown) return;
+      var ids = col === "cumulative" ? row.sourceIds || [] : ownIds(row);
+      if (ids.length) opts.onRowDrilldown(ids);
     }
-    function activateRow(row) {
-      if (!row || row.__pageBreak) return;
-      if (opts.onRowEdit) opts.onRowEdit(row); else if (opts.onRowDrilldown && row.sourceIds && row.sourceIds.length) opts.onRowDrilldown(row.sourceIds);
+    var editing = null;
+    function canEdit(row, col) {
+      return !!(opts.canEdit && row && !row.__pageBreak && opts.canEdit(row, col));
+    }
+    function toast(message) {
+      if (opts.onToast) opts.onToast(message, false);
+    }
+    function setOption(ed, index) {
+      ed.active = index;
+      Array.prototype.forEach.call(ed.menu.children, function(node, i) {
+        node.classList.toggle("is-active", i === index);
+        node.setAttribute("aria-selected", i === index ? "true" : "false");
+        if (i === index) node.scrollIntoView({
+          block: "nearest"
+        });
+      });
+    }
+    function refreshOptions(ed, typed) {
+      var value = ed.input.value.trim();
+      ed.options = ed.isEnum || typed && value ? opts.suggest(ed.col, typed ? value : "") : [];
+      if (ed.menu) ed.menu.remove();
+      ed.menu = null;
+      ed.active = -1;
+      if (!ed.options.length) return;
+      ed.menu = el("div", {
+        class: "cell-menu",
+        role: "listbox"
+      });
+      ed.options.forEach(function(option) {
+        var node = el("div", {
+          class: "cell-menu__item",
+          role: "option"
+        }, [ text(option) ]);
+        node.addEventListener("mousedown", function(e) {
+          e.preventDefault();
+          ed.active = ed.options.indexOf(option);
+          if (finishEdit(true, true)) container.focus({
+            preventScroll: true
+          });
+        });
+        ed.menu.appendChild(node);
+      });
+      ed.menu.style.minWidth = ed.td.offsetWidth + "px";
+      document.body.appendChild(ed.menu);
+      PH.popover.position(ed.menu, ed.td, {
+        margin: 6,
+        gap: 4,
+        align: "end"
+      });
+      if (ed.isEnum) setOption(ed, typed ? value ? 0 : -1 : ed.options.indexOf(ed.original));
+    }
+    function startEdit(rowIndex, col, seed) {
+      finishEdit(true);
+      var row = state.rows[rowIndex];
+      var td = cellAt(rowIndex, col);
+      if (!td || !canEdit(row, col)) return false;
+      var input = el("input", {
+        class: "cell-editor",
+        type: "text",
+        autocomplete: "off",
+        spellcheck: "false",
+        "aria-label": cfg.COLUMN_LABELS[col] || col
+      });
+      if (cfg.isNumericColumn(col)) {
+        input.setAttribute("inputmode", "decimal");
+        input.dir = "ltr";
+      }
+      var ed = {
+        rowIndex,
+        col,
+        row,
+        td,
+        input,
+        original: opts.editValue(row, col),
+        isEnum: !!cfg.DIMENSIONS[col],
+        content: Array.prototype.slice.call(td.childNodes),
+        options: [],
+        active: -1,
+        menu: null
+      };
+      input.value = seed === undefined ? ed.original : seed;
+      td.classList.add("cell--editing");
+      td.replaceChildren(input);
+      editing = ed;
+      input.focus({
+        preventScroll: true
+      });
+      if (seed === undefined) input.select();
+      refreshOptions(ed, seed !== undefined);
+      input.addEventListener("input", function() {
+        td.classList.remove("cell--invalid");
+        refreshOptions(ed, true);
+      });
+      input.addEventListener("blur", function() {
+        if (editing === ed) finishEdit(true);
+      });
+      input.addEventListener("keydown", function(e) {
+        if (e.isComposing) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finishEdit(false);
+          container.focus({
+            preventScroll: true
+          });
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          if (finishEdit(true, true)) stepRow(e.shiftKey ? -1 : 1);
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          if (finishEdit(true, true)) stepCell(e.shiftKey ? -1 : 1);
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          var step = e.key === "ArrowDown" ? 1 : -1;
+          if (ed.menu) setOption(ed, Math.max(0, Math.min(ed.options.length - 1, ed.active + step))); else if (finishEdit(true, true)) stepRow(step);
+        }
+      });
+      return true;
+    }
+    function finishEdit(save, fromKeyboard) {
+      var ed = editing;
+      if (!ed) return true;
+      var value = fromKeyboard && ed.active >= 0 ? ed.options[ed.active] : ed.input.value.trim();
+      var changed = save && value !== ed.original;
+      var error = changed ? opts.checkCell(ed.col, value) : "";
+      if (error) toast(error);
+      if (error && fromKeyboard) {
+        ed.td.classList.add("cell--invalid");
+        return false;
+      }
+      editing = null;
+      if (ed.menu) ed.menu.remove();
+      ed.td.classList.remove("cell--editing", "cell--invalid");
+      ed.td.replaceChildren.apply(ed.td, ed.content);
+      if (changed && !error) writeCell(ed.row, ed.rowIndex, ed.col, value);
+      return true;
+    }
+    function writeCell(row, rowIndex, col, value) {
+      opts.onCellEdit(row, col, value);
+      var td = cellAt(indexOfKey(rowKey(row), rowIndex), col);
+      if (!td) return;
+      td.classList.add("cell--saved");
+      td.addEventListener("animationend", function() {
+        td.classList.remove("cell--saved");
+      }, {
+        once: true
+      });
+    }
+    function stepRow(step) {
+      var sel = state.selection;
+      if (sel) setSelection(nextDataIndex(sel.rowIndex, step), sel.column, true);
+    }
+    function stepCell(step) {
+      var sel = state.selection;
+      if (!sel) return;
+      var row = sel.rowIndex;
+      var col = state.columns.indexOf(sel.column);
+      for (var n = 0; n < state.columns.length * 2; n++) {
+        col += step;
+        if (col < 0 || col >= state.columns.length) {
+          var nextRow = nextDataIndex(row, step);
+          if (nextRow === row) break;
+          row = nextRow;
+          col = step > 0 ? 0 : state.columns.length - 1;
+        }
+        if (canEdit(state.rows[row], state.columns[col])) {
+          setSelection(row, state.columns[col], true);
+          return;
+        }
+      }
+      container.focus({
+        preventScroll: true
+      });
     }
     tbody.addEventListener("dblclick", function(e) {
-      if (e.target.closest && e.target.closest("[data-row-delete]")) return;
-      var tr = e.target.closest && e.target.closest("tr[data-row-index]");
-      if (!tr) return;
-      activateRow(rowAt(Number(tr.getAttribute("data-row-index"))));
+      var td = e.target.closest("td[data-col]");
+      if (!td || editing || e.target.closest("button")) return;
+      var row = state.rows[Number(td.dataset.rowIndex)];
+      if (!canEdit(row, td.dataset.col)) activateRow(row, td.dataset.col);
+    });
+    tbody.addEventListener("mousedown", function(e) {
+      if (e.button !== 0 || e.target.closest(".cell-editor")) return;
+      if (e.target.closest("button")) {
+        e.preventDefault();
+        return;
+      }
+      var td = e.target.closest("td[data-col]");
+      if (!td) return;
+      e.preventDefault();
+      var index = Number(td.dataset.rowIndex);
+      var col = td.dataset.col;
+      var sel = state.selection;
+      var again = !editing && sel && sel.rowIndex === index && sel.column === col && document.activeElement === container;
+      var key = rowKey(state.rows[index]);
+      finishEdit(true);
+      container.focus({
+        preventScroll: true
+      });
+      if (key !== null) index = indexOfKey(key, index);
+      if (index === -1) return;
+      setSelection(index, col, false);
+      if (again) startEdit(index, col);
     });
     function setSelection(rowIndex, col, scrollIntoView) {
-      var prev = state.selection;
-      if (prev) {
-        var prevTd = tbody.querySelector('td[data-row-index="' + prev.rowIndex + '"][data-col="' + prev.column + '"]');
-        if (prevTd) prevTd.classList.remove("cell--selected");
-      }
-      var selRow = state.rows[rowIndex];
       state.selection = {
         rowIndex,
-        rowId: selRow && selRow.id ? selRow.id : null,
+        key: rowKey(state.rows[rowIndex]),
         column: col
       };
       if (scrollIntoView) {
@@ -572,29 +841,66 @@ PH.viewTable = function() {
         if (top < scroller.scrollTop) scroller.scrollTop = top; else if (top + ROW_H > scroller.scrollTop + viewH) scroller.scrollTop = top + ROW_H - viewH;
         renderWindow(false);
       }
-      var newTd = tbody.querySelector('td[data-row-index="' + rowIndex + '"][data-col="' + col + '"]');
-      if (newTd) newTd.classList.add("cell--selected");
+      paintSelection();
+      if (scrollIntoView && paintedCell) {
+        var cell = paintedCell.getBoundingClientRect();
+        var left = scroller.getBoundingClientRect().left + scroller.clientLeft;
+        var right = left + scroller.clientWidth;
+        var nameAt = state.columns.indexOf("name");
+        if (nameAt !== -1 && state.columns.indexOf(col) > nameAt) right -= cellAt(rowIndex, "name").offsetWidth;
+        if (col !== "name") {
+          if (cell.left < left) scroller.scrollLeft -= left - cell.left; else if (cell.right > right) scroller.scrollLeft += cell.right - right;
+        }
+      }
       container.focus({
         preventScroll: true
       });
+      if (opts.onSelect) opts.onSelect(state.rows[rowIndex]);
     }
     tbody.addEventListener("click", function(e) {
       var edit = e.target.closest('.edit-row');
-      if(edit){e.stopPropagation();activateRow(rowAt(Number(edit.closest('td').dataset.rowIndex)));return;}
+      if (edit) {
+        finishEdit(true);
+        var openIndex = Number(edit.closest("td").dataset.rowIndex);
+        setSelection(openIndex, "id", false);
+        opts.onRowOpen(state.rows[openIndex]);
+        return;
+      }
       var deleteBtn = e.target.closest && e.target.closest("[data-row-delete]");
       if (deleteBtn) {
         e.stopPropagation();
+        finishEdit(true);
         var deleteTd = deleteBtn.closest("td[data-row-index]");
         if (deleteTd && opts.onRowDelete) {
           var delRow = state.rows[Number(deleteTd.getAttribute("data-row-index"))];
           if (delRow) opts.onRowDelete(delRow);
         }
-        return;
       }
-      var td = e.target.closest && e.target.closest("td[data-col]");
-      if (!td || !tbody.contains(td)) return;
-      setSelection(Number(td.getAttribute("data-row-index")), td.getAttribute("data-col"), false);
     });
+    function selectionText() {
+      var sel = state.selection;
+      if (!sel || editing) return null;
+      var row = state.rows[sel.rowIndex];
+      return canEdit(row, sel.column) ? opts.editValue(row, sel.column) : formatCell(row[sel.column], sel.column);
+    }
+    function handleCopy(e) {
+      var value = document.activeElement === container ? selectionText() : null;
+      if (value === null) return;
+      e.preventDefault();
+      e.clipboardData.setData("text/plain", value);
+    }
+    function handlePaste(e) {
+      var sel = state.selection;
+      if (!sel || document.activeElement !== container || !canEdit(state.rows[sel.rowIndex], sel.column)) return;
+      var value = e.clipboardData.getData("text").trim();
+      if (!value || /[\t\n]/.test(value)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var error = opts.checkCell(sel.column, value);
+      if (error) toast(error); else writeCell(state.rows[sel.rowIndex], sel.rowIndex, sel.column, value);
+    }
+    container.addEventListener("copy", handleCopy);
+    container.addEventListener("paste", handlePaste);
     var rafPending = false;
     scroller.addEventListener("scroll", function() {
       headerWrap.scrollLeft = scroller.scrollLeft;
@@ -602,6 +908,10 @@ PH.viewTable = function() {
       rafPending = true;
       window.requestAnimationFrame(function() {
         rafPending = false;
+        if (editing) {
+          var editTop = editing.rowIndex * ROW_H;
+          if (editing.menu || editTop < scroller.scrollTop - ROW_H || editTop > scroller.scrollTop + scroller.clientHeight) finishEdit(true);
+        }
         renderWindow(false);
       });
     }, {
@@ -616,7 +926,7 @@ PH.viewTable = function() {
       return from;
     }
     function handleKeys(e) {
-      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+      if (e.target !== container && e.target.closest("input, textarea, button, .grid-header")) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === "d" || e.key === "D")) {
         e.preventDefault();
         if (state.selection && state.selection.column) doFill(state.selection.column, e.shiftKey ? "up" : "down");
@@ -627,6 +937,30 @@ PH.viewTable = function() {
       if (!sel) return;
       var colIdx = state.columns.indexOf(sel.column);
       if (colIdx === -1) return;
+      var selRow = state.rows[sel.rowIndex];
+      var editable = canEdit(selRow, sel.column);
+      if (e.key === "Tab" && opts.canEdit) {
+        e.preventDefault();
+        stepCell(e.shiftKey ? -1 : 1);
+        return;
+      }
+      if (editable && (e.key === "Enter" || e.key === "F2")) {
+        e.preventDefault();
+        setSelection(sel.rowIndex, sel.column, true);
+        startEdit(sel.rowIndex, sel.column);
+        return;
+      }
+      if (editable && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        if (opts.editValue(selRow, sel.column) !== "") writeCell(selRow, sel.rowIndex, sel.column, "");
+        return;
+      }
+      if (editable && e.key.length === 1 && e.key !== " ") {
+        e.preventDefault();
+        setSelection(sel.rowIndex, sel.column, true);
+        startEdit(sel.rowIndex, sel.column, e.key);
+        return;
+      }
       var rtl = getComputedStyle(root).direction === "rtl";
       var handled = true;
       if (e.key === "ArrowDown") setSelection(nextDataIndex(sel.rowIndex, 1), sel.column, true); else if (e.key === "ArrowUp") setSelection(nextDataIndex(sel.rowIndex, -1), sel.column, true); else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -638,10 +972,9 @@ PH.viewTable = function() {
         var target = Math.max(0, Math.min(state.rows.length - 1, sel.rowIndex + jump));
         if (state.rowKind(state.rows[target], target) === "page-break") target = nextDataIndex(target, jump > 0 ? 1 : -1);
         setSelection(target, sel.column, true);
-      } else if (e.key === "Enter") activateRow(rowAt(sel.rowIndex)); else if (e.key === "Escape") {
-        var td = tbody.querySelector(".cell--selected");
-        if (td) td.classList.remove("cell--selected");
+      } else if (e.key === "Enter") activateRow(selRow, sel.column); else if (e.key === "Escape") {
         state.selection = null;
+        paintSelection();
       } else handled = false;
       if (handled) e.preventDefault();
     }
@@ -653,9 +986,26 @@ PH.viewTable = function() {
     }
     window.requestAnimationFrame(syncHeaderGutter);
     window.addEventListener("resize", syncHeaderGutter);
+    function focusRow(key, col, edit) {
+      var index = indexOfKey(key, 0);
+      if (index === -1) return false;
+      var column = state.columns.indexOf(col) !== -1 ? col : state.columns.filter(function(c) {
+        return canEdit(state.rows[index], c);
+      })[0] || state.columns[0];
+      scroller.scrollTop = Math.max(0, index * ROW_H - scroller.clientHeight / 2 + ROW_H);
+      renderWindow(false);
+      setSelection(index, column, true);
+      if (edit) startEdit(index, column);
+      return true;
+    }
     return {
       setRows,
+      focusRow,
+      stepRow,
       destroy: function() {
+        finishEdit(false);
+        container.removeEventListener("copy", handleCopy);
+        container.removeEventListener("paste", handlePaste);
         closeFillMenu();
         closeFilterMenu();
         container.removeEventListener("keydown", handleKeys);

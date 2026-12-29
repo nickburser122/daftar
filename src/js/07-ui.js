@@ -21,11 +21,55 @@ PH.ui = function() {
         "aria-pressed": current === value ? "true" : "false"
       }, [ text(label) ]);
       btn.addEventListener("click", function() {
+        Array.prototype.forEach.call(row.children, function(other) {
+          other.setAttribute("aria-pressed", other === btn ? "true" : "false");
+        });
         onPick(value);
       });
       row.appendChild(btn);
     });
     return row;
+  }
+  function segmented(labelText, items, current, onPick) {
+    var group = el("div", {
+      class: "segmented",
+      role: "radiogroup",
+      "aria-label": labelText
+    });
+    group.style.setProperty("--n", items.length);
+    var buttons = items.map(function(item) {
+      var btn = el("button", {
+        type: "button",
+        role: "radio"
+      }, [ text(item.label) ]);
+      btn.addEventListener("click", function() {
+        group.set(item.value);
+        onPick(item.value);
+      });
+      group.appendChild(btn);
+      return btn;
+    });
+    group.set = function(value) {
+      var index = items.findIndex(function(item) {
+        return item.value === value;
+      });
+      buttons.forEach(function(btn, i) {
+        btn.setAttribute("aria-checked", i === index ? "true" : "false");
+        btn.tabIndex = i === Math.max(index, 0) ? 0 : -1;
+      });
+      group.style.setProperty("--i", Math.max(index, 0));
+      group.classList.toggle("is-empty", index === -1);
+    };
+    group.addEventListener("keydown", function(e) {
+      var step = e.key === "ArrowLeft" || e.key === "ArrowDown" ? 1 : e.key === "ArrowRight" || e.key === "ArrowUp" ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      var next = buttons[(buttons.indexOf(document.activeElement) + step + buttons.length) % buttons.length];
+      next.focus();
+      next.click();
+    });
+    group.set(current);
+    return group;
   }
   function switchRow(labelText, checked, onToggle) {
     var sw = el("div", {
@@ -37,7 +81,9 @@ PH.ui = function() {
       class: "switch__track"
     }), el("span", {}, [ text(labelText) ]) ]);
     sw.addEventListener("click", function() {
-      onToggle(!checked);
+      var next = sw.getAttribute("aria-checked") !== "true";
+      sw.setAttribute("aria-checked", next ? "true" : "false");
+      onToggle(next);
     });
     return sw;
   }
@@ -198,6 +244,7 @@ PH.ui = function() {
   return {
     field,
     pillRow,
+    segmented,
     switchRow,
     drawerSection,
     section,

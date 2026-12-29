@@ -1,0 +1,51 @@
+name: Build daftar
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "build.sh"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-daftar-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Sync with latest main
+        run: |
+          git fetch origin main
+          git rebase origin/main
+
+      - name: Build dist
+        run: sh build.sh
+
+      - name: Commit generated files
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+
+          git add dist
+
+          if git diff --cached --quiet; then
+            echo "No dist changes to commit"
+            exit 0
+          fi
+
+          git commit -m "Build dist/daftar.html"
+
+      - name: Push generated files
+        run: |
+          git push origin HEAD:main

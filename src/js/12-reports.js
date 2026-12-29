@@ -190,7 +190,9 @@ PH.reports = function() {
     var summed = groups.map(function(g) {
       var sum = 0n;
       var fromFilled = false;
+      var ids = [];
       for (var i = 0; i < g.rows.length; i++) {
+        if (g.rows[i].sourceIds.length) ids.push(g.rows[i].sourceIds[0]);
         sum += g.rows[i].value;
         fromFilled = fromFilled || !!g.rows[i].__fromFilled;
       }
@@ -198,9 +200,7 @@ PH.reports = function() {
         group: g.display.group,
         value: sum,
         cumulative: null,
-        sourceIds: g.rows.reduce(function(ids, row) {
-          return ids.concat(row.sourceIds || []);
-        }, []),
+        sourceIds: ids,
         __fromFilled: fromFilled
       };
     });

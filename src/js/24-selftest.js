@@ -603,6 +603,7 @@ PH.selftest = function() {
       }
     })();
     (function() {
+      var userRows = store.getSourceRows();
       try {
         var dupRows = [ {
           id: "dup",
@@ -621,9 +622,10 @@ PH.selftest = function() {
           return a.indexOf(v) === i;
         });
         check(result, uniqueIds.length === ids.length, "setSourceRows assigns unique ids to duplicate/missing ids (P0.5)");
-        store.setSourceRows([], "regression-test-cleanup", true);
       } catch (e) {
         check(result, false, "P0.5 duplicate-id regression threw: " + (e && e.message ? e.message : String(e)));
+      } finally {
+        store.setSourceRows(userRows, "regression-test-cleanup", true);
       }
     })();
     (function() {

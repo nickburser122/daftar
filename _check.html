@@ -1,0 +1,86 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style></head><body>
+<iframe id="f" src="dev.html"></iframe>
+<script>
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const f = document.getElementById('f');
+f.onload = async () => {
+  const w = f.contentWindow, d = w.document;
+  w.onerror = (m, s, l) => console.log('APPERR', m, s, l);
+  const ok = (c, m) => console.log((c ? 'PASS ' : 'FAIL ') + m);
+  const key = (k, o) => d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', Object.assign({key: k, bubbles: true, cancelable: true}, o)));
+  const down = n => n.dispatchEvent(new w.MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0}));
+  const cell = (r, c) => d.querySelector(`td[data-row-index="${r}"][data-col="${c}"]`);
+  const type = v => { d.activeElement.value = v; d.activeElement.dispatchEvent(new w.Event('input', {bubbles: true})); };
+  const store = () => w.eval('PH.store');
+  try {
+    await wait(700);
+    d.querySelector('.path-card:nth-child(3)').click();
+    await wait(300);
+    const S = store(), n = S.getSourceRows().length;
+    ok(n === 40, 'sample rows ' + n);
+    d.getElementById('tab-sourceRows').click();
+    await wait(100);
+    const id = S.getSourceRows()[1].id;
+    down(cell(1, 'dispensed'));
+    ok(!d.querySelector('[role=dialog]'), 'click opens no dialog');
+    ok(d.querySelectorAll('tbody tr').length > 10, 'other rows still visible');
+    key('7');
+    ok(d.activeElement.className === 'cell-editor', 'typing opens editor in the cell');
+    type('77');
+    const t = performance.now(); key('Enter');
+    console.log('commit ms', (performance.now() - t).toFixed(1));
+    ok(S.getSourceRows()[1].dispensed === 77 && S.getSourceRows()[1].id === id, 'value committed');
+    ok(S.getSourceRows()[1].dispensedValue !== null, 'value recalculated ' + S.getSourceRows()[1].dispensedValue);
+    const sel = d.querySelector('.cell--selected');
+    ok(sel && sel.dataset.rowIndex === '2', 'Enter moved down');
+    key('Enter'); type('abc'); key('Enter');
+    ok(d.querySelector('.cell--invalid'), 'bad number refused');
+    key('Escape');
+    ok(!d.querySelector('.cell-editor'), 'escape cancels');
+    down(cell(3, 'shift')); down(cell(3, 'shift'));
+    ok(d.querySelector('.cell-menu'), 'second click opens choices');
+    key('Escape');
+    S.undo();
+    ok(S.getSourceRows()[1].dispensed !== 77, 'undo works');
+    d.querySelector('.grid-foot__add').click();
+    await wait(50);
+    ok(S.getSourceRows().length === 41 && d.activeElement.className === 'cell-editor', 'quick add edits inline');
+    type('صنف'); key('Tab');
+    ok(S.getSourceRows()[40].name === 'صنف', 'new row name saved');
+    S.undo(); S.undo();
+    d.querySelector('.grid-scroller').scrollTop = 0; await wait(100);
+    cell(2, 'actions').querySelector('button').click();
+    ok(S.getSourceRows().length === 39, 'delete'); d.querySelector('.toast__undo').click();
+    ok(S.getSourceRows().length === 40, 'delete undone');
+    await wait(50);
+    for (const r of ['movement','yearlyInventory','balanceReport','pages','groups','averagePrices','movingAverage']) {
+      d.getElementById('tab-' + r).click(); await wait(40);
+      ok(d.querySelectorAll('tbody tr').length > 0, r + ' rows');
+    }
+    d.getElementById('tab-movement').click(); await wait(50);
+    down(cell(0, 'price')); down(cell(0, 'price')); 
+    ok(d.activeElement.className === 'cell-editor', 'edit from a report'); type('5'); key('Enter');
+    ok(S.getSourceRows().some(r => r.price === 5), 'report edit reaches source'); S.undo();
+    d.getElementById('btn-settings-drawer').click(); await wait(300);
+    const seg = d.querySelectorAll('.segmented')[0].children; seg[3].click(); await wait(100);
+    ok(seg[3].getAttribute('aria-checked') === 'true' && seg[3].isConnected, 'settings update in place');
+    const chip = d.querySelector('.column-chip'); chip.click(); ok(chip.getAttribute('aria-pressed') === 'false', 'hide column'); chip.click();
+    d.querySelector('.drawer [aria-label="إغلاق"]').click(); await wait(300);
+    const big = []; for (let i = 0; i < 20000; i++) big.push(Object.assign({}, S.getSourceRows()[i % 40], {id: 'b' + i}));
+    S.setSourceRows(big, 'big'); d.getElementById('tab-sourceRows').click(); await wait(200);
+    down(cell(1, 'dispensed')); key('9'); const t2 = performance.now(); key('Enter');
+    console.log('20k rows commit ms', (performance.now() - t2).toFixed(1));
+    S.undo(); S.undo();
+    const res = await w.eval('PH.selftest.runAll()');
+    console.log('SELFTEST pass ' + res.totalPass + ' fail ' + res.totalFail, res.failures.slice(0, 8).join(' | '));
+    ok(S.getSourceRows().length === 40, 'selftest keeps user rows');
+  } catch (e) { console.log('THREW', e.stack); }
+  const mode = 'source';
+  d.getElementById('tab-sourceRows').click(); await wait(100);
+  d.querySelector('.grid-scroller').scrollTop = 0; await wait(100);
+  cell(2, 'id').querySelector('.edit-row').click();
+  down(cell(2, 'name')); await wait(400);
+  document.body.dataset.done = '1';
+  console.log('DONE');
+};
+</script></body></html>

@@ -83,9 +83,14 @@ PH.blocks = function() {
         blockAcc = blockAcc + v;
       }
       var copy = util.shallowCopy(row);
-      if (row.sourceIds && row.sourceIds.length) {
-        runningIds.push.apply(runningIds, row.sourceIds);
-        blockIds.push.apply(blockIds, row.sourceIds);
+      var ownIds = row.__ownIds || row.sourceIds;
+      if (ownIds) {
+        for (var s = 0; s < ownIds.length; s++) {
+          runningIds.push(ownIds[s]);
+          blockIds.push(ownIds[s]);
+        }
+        copy.sourceIds = ownIds;
+        copy.__ownIds = ownIds;
       }
       if (closes) {
         var source = cumulativeMode === "running" ? runningAcc : blockAcc;
