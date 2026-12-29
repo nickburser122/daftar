@@ -371,22 +371,19 @@ PH.exporter = function() {
     var sep = separator || ",";
     var labels = labelOverrides || {};
     var decimalsFor = decimalsOverride || {};
+    function textCell(s) {
+      if (/^[\s\u0000-\u001F]*[=+\-@]/.test(s)) s = "'" + s;
+      return s.indexOf(sep) !== -1 || /["\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
     var lines = [ columns.map(function(c) {
-      return labels[c] || cfg.COLUMN_LABELS[c] || c;
+      return textCell(String(labels[c] || cfg.COLUMN_LABELS[c] || c));
     }).join(sep) ];
     rows.forEach(function(row) {
       var line = columns.map(function(c) {
         var v = row[c];
         if (v === null || v === undefined) return "";
         if (typeof v === "bigint") return PH.blocks.formatScaled(v, decimalsFor[c] !== undefined ? decimalsFor[c] : cfg.decimalsForColumn(c), false);
-        var s = String(v);
-        if (typeof v === "string" && /^[\s\u0000-\u001F]*[=+\-@]/.test(s)) {
-          s = "'" + s;
-        }
-        if (s.indexOf(sep) !== -1 || s.indexOf('"') !== -1 || s.indexOf("\n") !== -1) {
-          s = '"' + s.replace(/"/g, '""') + '"';
-        }
-        return s;
+        return typeof v === "string" ? textCell(v) : String(v);
       }).join(sep);
       lines.push(line);
     });

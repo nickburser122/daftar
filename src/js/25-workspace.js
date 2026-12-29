@@ -3,7 +3,7 @@ function prepareWorkspace(wrap,zone,template,manual,demo){
   const ledgerArt = '<svg class="ledger-art" viewBox="0 0 210 126" fill="none" stroke-linecap="round" aria-hidden="true"><path class="rule" d="M8 24h194M8 50h194M8 76h194M8 102h194"/><g stroke-width="22"><path class="mark-a" pathLength="1" d="M94 22c23 12 38 27 38 46"/><path class="mark-b" pathLength="1" d="M132 68c0 25-11 34-27 34H70"/></g></svg>';
   wrap.className='landing';
   wrap.innerHTML=`<header><h1 id="empty-hero-title">ابدأ من كشف الصرف</h1><p>استورد الملف أو أدخل البيانات يدويًا، وتُبنى تقارير الصيدلية تلقائيًا.</p></header>`;
-  zone.node.innerHTML=`${ledgerArt}<strong>اسحب ملف كشف الصرف هنا</strong><span>يدعم ملفات <bdi>Excel (.xlsx, .xls, .xlsm)</bdi> و <bdi>CSV</bdi></span><span class="choose">${icon('M12 15V3m-5 5 5-5 5 5M4 14v5q0 2 2 2h12q2 0 2-2v-5')}اختر ملفًا</span><small>أو الصق البيانات باستخدام <kbd dir="ltr">Ctrl + V</kbd></small>`;
+  zone.node.innerHTML=`${ledgerArt}<strong>اسحب ملف كشف الصرف هنا</strong><span>يدعم ملفات <bdi>Excel (.xlsx, .xls, .xlsm)</bdi> و <bdi>CSV</bdi></span><span class="choose">${icon('M12 15V3m-5 5 5-5 5 5M4 14v5q0 2 2 2h12q2 0 2-2v-5')}اختر ملفًا</span><small class="paste-hint">أو الصق البيانات باستخدام <kbd dir="ltr">Ctrl + V</kbd></small>`;
   const cards=document.createElement('div');cards.className='paths';
   function card(btn,title,desc,path){
     btn.className='path-card';

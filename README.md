@@ -6,7 +6,7 @@ Arabic RTL workspace for pharmacy reports: movement, yearly inventory, balance, 
 
 `sh build.sh` writes the app to `dist/`. Edit files in `src/` only; `dist/` is generated (the GitHub workflow rebuilds it on push). `vercel.json` serves `dist/daftar.html`.
 
-`dev.html` loads the unbundled sources for development.
+`dev.html` loads the unbundled sources for development. `check.html` drives `dev.html` through editing, importing, saving and every report, then prints PASS/FAIL lines to the browser console; serve the folder over HTTP and open it in a separate browser profile, because it replaces the rows stored for that address.
 
 ## Data
 

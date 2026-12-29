@@ -185,8 +185,22 @@ PH.importer = function() {
     });
     return suggestions;
   }
+  // Judged on the first line only, so a stray ";" inside a drug name cannot split the file.
+  function detectDelimiter(text) {
+    var firstLine = (/[^\r\n]*\S[^\r\n]*/.exec(text) || [ "" ])[0];
+    var best = ",";
+    var bestCount = firstLine.split(",").length;
+    [ ";", "\t" ].forEach(function(candidate) {
+      var count = firstLine.split(candidate).length;
+      if (count > bestCount) {
+        best = candidate;
+        bestCount = count;
+      }
+    });
+    return best;
+  }
   function parseClipboardText(text) {
-    var delimiter = text.indexOf("\t") !== -1 ? "\t" : text.indexOf(";") !== -1 ? ";" : ",";
+    var delimiter = detectDelimiter(text);
     var wb = readWorkbookFromText(text, delimiter);
     return wb;
   }
@@ -206,6 +220,7 @@ PH.importer = function() {
     extractRows,
     detectVerticalMerges,
     detectMergeFillSuggestions,
+    detectDelimiter,
     parseClipboardText,
     fileExtensionOf,
     coerceField,

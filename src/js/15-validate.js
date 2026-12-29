@@ -94,7 +94,8 @@ PH.validate = function() {
             value: suggestion,
             allowAll: true
           } : {
-            type: "manual"
+            type: "choice",
+            options: [ "set-undefined", "exclude-row" ]
           }
         });
       }
@@ -111,7 +112,8 @@ PH.validate = function() {
           foundValue: raw,
           message: "الصف " + displayRowNumber(row, rowIndex) + ' — "' + cfg.COLUMN_LABELS[key] + '" يحتوي على "' + raw + '" وليس رقمًا.',
           fix: {
-            type: "strip-non-numeric"
+            type: "choice",
+            options: [ "strip-non-numeric", "set-zero", "exclude-row" ]
           }
         });
       } else if ((key === "dispensed" || key === "price") && val !== null && val < 0) {
@@ -163,7 +165,7 @@ PH.validate = function() {
     }
     if (!isBlank(row.__importedDispensedValue) && !isBlank(row.dispensed) && !isBlank(row.price)) {
       var computed = row.__computedDispensedValueFloat;
-      if (Math.abs(computed - row.__importedDispensedValue) > .005) {
+      if (!isBlank(computed) && Math.abs(computed - row.__importedDispensedValue) > .005) {
         problems.push({
           code: "VALUE_MISMATCH",
           severity: SEVERITY.VALUE_MISMATCH,

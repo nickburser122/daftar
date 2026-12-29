@@ -53,6 +53,9 @@ PH.store = function() {
           db.close();
           dbPromise = null;
         };
+        db.onclose = function() {
+          dbPromise = null;
+        };
         settle({
           db: db,
           reason: null
@@ -99,20 +102,34 @@ PH.store = function() {
   function getLastDbError() {
     return lastDbError;
   }
-  function put(storeName, key, value) {
+  // Always settles: a full disk aborts the transaction without firing onerror.
+  function writeTx(storeName, op, work) {
     return openDb().then(function(db) {
       if (!db) return false;
       return new Promise(function(resolve) {
-        var tx = db.transaction(storeName, "readwrite");
-        tx.objectStore(storeName).put(value, key);
-        tx.oncomplete = function() {
-          resolve(true);
-        };
-        tx.onerror = function() {
-          captureDbError(tx.error, storeName, "put");
+        function fail(err) {
+          captureDbError(err, storeName, op);
           resolve(false);
-        };
+        }
+        try {
+          var tx = db.transaction(storeName, "readwrite");
+          tx.oncomplete = function() {
+            resolve(true);
+          };
+          tx.onabort = function() {
+            fail(tx.error);
+          };
+          work(tx.objectStore(storeName));
+        } catch (err) {
+          if (err && err.name === "InvalidStateError") dbPromise = null;
+          fail(err);
+        }
       });
+    });
+  }
+  function put(storeName, key, value) {
+    return writeTx(storeName, "put", function(objStore) {
+      objStore.put(value, key);
     });
   }
   function get(storeName, key) {
@@ -166,19 +183,8 @@ PH.store = function() {
     });
   }
   function remove(storeName, key) {
-    return openDb().then(function(db) {
-      if (!db) return false;
-      return new Promise(function(resolve) {
-        var tx = db.transaction(storeName, "readwrite");
-        tx.objectStore(storeName).delete(key);
-        tx.oncomplete = function() {
-          resolve(true);
-        };
-        tx.onerror = function() {
-          captureDbError(tx.error, storeName, "remove");
-          resolve(false);
-        };
-      });
+    return writeTx(storeName, "remove", function(objStore) {
+      objStore.delete(key);
     });
   }
   var MAX_UNDO = 50;
@@ -305,12 +311,32 @@ PH.store = function() {
     scheduleAutosave();
     return entry.label;
   }
+  // Other open tabs pick up saved rows, unless they hold unsaved edits of their own.
+  var tabChannel = null;
+  try {
+    if (typeof BroadcastChannel === "function") tabChannel = new BroadcastChannel("daftar-rows");
+  } catch (e) {}
+  if (tabChannel) tabChannel.onmessage = function() {
+    if (saveRevision !== persistedRevision) return;
+    var revision = saveRevision;
+    get(STORES.sourceRows, "current").then(function(rows) {
+      if (!rows || saveRevision !== revision) return;
+      currentSourceRows = ensureUniqueRowIds(rows, "row-restored-");
+      undoStack = [];
+      redoStack = [];
+      rowsVersion++;
+      notify({
+        type: "rows-synced"
+      });
+    }).catch(function() {});
+  };
   function persistCurrentRevision() {
     var revision = saveRevision;
     var rowsToPersist = currentSourceRows;
     saveChain = saveChain.then(function() {
       return put(STORES.sourceRows, "current", rowsToPersist).then(function(ok) {
         if (ok && revision > persistedRevision) persistedRevision = revision;
+        if (ok && tabChannel) tabChannel.postMessage("saved");
         saveState = !ok ? "error" : persistedRevision === saveRevision ? "saved" : "pending";
         notify({
           type: "save-state",
@@ -341,6 +367,7 @@ PH.store = function() {
       saveTimer = null;
       return persistCurrentRevision();
     }
+    if (saveState === "error" && saveRevision > persistedRevision) return persistCurrentRevision();
     return saveChain;
   }
   function getSaveState() {
@@ -368,24 +395,13 @@ PH.store = function() {
     });
   }
   function mutateSettings(scope, mutator) {
-    return openDb().then(function(db) {
-      if (!db) return false;
-      return new Promise(function(resolve) {
-        var tx = db.transaction(STORES.settings, "readwrite");
-        var objStore = tx.objectStore(STORES.settings);
-        var req = objStore.get(scope);
-        req.onsuccess = function() {
-          var existing = req.result === undefined ? null : req.result;
-          var obj = mutator(existing);
-          if (obj !== null) objStore.put(obj, scope);
-        };
-        tx.oncomplete = function() {
-          resolve(true);
-        };
-        tx.onerror = function() {
-          resolve(false);
-        };
-      });
+    return writeTx(STORES.settings, "settings", function(objStore) {
+      var req = objStore.get(scope);
+      req.onsuccess = function() {
+        var existing = req.result === undefined ? null : req.result;
+        var obj = mutator(existing);
+        if (obj !== null) objStore.put(obj, scope);
+      };
     });
   }
   function saveSettings(scope, key, value) {

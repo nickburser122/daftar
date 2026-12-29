@@ -242,6 +242,7 @@ PH.viewTable = function() {
         }).map(function(b) {
           return b.__value;
         });
+        if (!selected.length) return;
         if (opts.onFilterChange) opts.onFilterChange(column, selected, optionValues.length);
       }
       if (optionValues.length > 8) {
@@ -287,7 +288,6 @@ PH.viewTable = function() {
           checkboxes.forEach(function(b) {
             b.checked = false;
           });
-          emitChange();
         });
         headerRow.appendChild(selectAllBtn);
         headerRow.appendChild(selectNoneBtn);

@@ -35,6 +35,19 @@ PH.average = function() {
       rowValueSum: a.rowValueSum + b.rowValueSum
     };
   }
+  function absorbPriceAcc(target, b) {
+    target.wq += b.wq;
+    target.wqp += b.wqp;
+    target.sp += b.sp;
+    target.n += b.n;
+    if (b.min !== null && (target.min === null || b.min < target.min)) target.min = b.min;
+    if (b.max !== null && (target.max === null || b.max > target.max)) target.max = b.max;
+    b.keys.forEach(function(k) {
+      target.keys.add(k);
+    });
+    target.filledN += b.filledN;
+    target.rowValueSum += b.rowValueSum;
+  }
   function addRowToPriceAcc(acc, priceScaled, weightScaled, wasFilled) {
     var w = weightScaled === undefined || weightScaled === null ? 0n : weightScaled;
     var single = {
@@ -78,7 +91,7 @@ PH.average = function() {
       var priceScaled = blk.toBigInt(reports.scalePrice(row.price));
       var weightScaled = isZero ? 1n : blk.toBigInt(reports.scaleQty(weightRaw));
       var wasFilled = !!(row.__filled && row.__filled[weightField]);
-      acc = addRowToPriceAcc(acc, priceScaled, weightScaled, wasFilled);
+      absorbPriceAcc(acc, addRowToPriceAcc(emptyPriceAcc(), priceScaled, weightScaled, wasFilled));
     });
     return acc;
   }
@@ -114,7 +127,7 @@ PH.average = function() {
     }, reports.textAsc("name") ]);
     var grandAcc = emptyPriceAcc();
     sorted.forEach(function(r) {
-      grandAcc = mergePriceAcc(grandAcc, r.__acc);
+      absorbPriceAcc(grandAcc, r.__acc);
     });
     var grandTotal = {
       name: "الإجمالي",

@@ -1051,6 +1051,7 @@ PH.app = function() {
           return;
         }
         store.undo();
+        toast.remove();
       });
       toast.appendChild(undoBtn);
     }
@@ -2116,6 +2117,13 @@ PH.app = function() {
       form.appendChild(wrap);
     });
     host.append(header, form);
+    host.addEventListener("keydown", function(e) {
+      if (e.key !== "Escape" || PH.popover.isAnyOpen()) return;
+      e.stopPropagation();
+      inspectorRowId = null;
+      renderInspector();
+      $("table-area").focus();
+    });
     host.__sync = function(row) {
       title.textContent = row.name || "صف بلا اسم";
       subtitle.textContent = "صف " + (sourceIndex().positions.get(row.id) + 1) + (util.isBlank(row.dispensedValue) ? "" : " · القيمة " + PH.format.cell(row.dispensedValue, "dispensedValue"));
@@ -2732,8 +2740,7 @@ PH.app = function() {
         var wb;
         if (ext === "csv") {
           var csvText = decodeTextBuffer(reader.result);
-          var delimiter = csvText.indexOf("\t") !== -1 ? "\t" : csvText.indexOf(";") !== -1 ? ";" : ",";
-          wb = importer.readWorkbookFromText(csvText, delimiter);
+          wb = importer.readWorkbookFromText(csvText, importer.detectDelimiter(csvText));
         } else wb = importer.readWorkbookFromArrayBuffer(reader.result);
         startImportFlow(wb);
       } catch (err) {
@@ -2935,7 +2942,7 @@ PH.app = function() {
         var commitBtn = el("button", {
           class: "btn btn--primary"
         }, [ text("استيراد " + wiz.rowsForCommit.length + " صف") ]);
-        commitBtn.disabled = !wiz.validation.canCommit;
+        commitBtn.disabled = !wiz.validation.canCommit || !wiz.rowsForCommit.length;
         if (!wiz.validation.canCommit) commitBtn.title = "يجب إصلاح أو استبعاد كل الصفوف التي بها أخطاء قبل الاستيراد";
         commitBtn.addEventListener("click", function() {
           confirmDialog({
@@ -2952,8 +2959,8 @@ PH.app = function() {
             if (!choice) return;
             var replace = choice === "replace";
             var nextRows = replace ? wiz.rowsForCommit : store.getSourceRows().concat(wiz.rowsForCommit);
-            store.setSourceRows(nextRows, replace ? "استبدال بالاستيراد" : "إضافة استيراد", replace);
-            showToast("تم استيراد " + wiz.validation.summary.validCount + " صف صالح، " + wiz.validation.summary.problemRowCount + " صف به مشكلة", !replace);
+            store.setSourceRows(nextRows, replace ? "استبدال بالاستيراد" : "إضافة استيراد");
+            showToast("تم استيراد " + wiz.validation.summary.validCount + " صف صالح، " + wiz.validation.summary.problemRowCount + " صف به مشكلة", true);
             removeDialog(overlay);
           });
         });
@@ -2978,9 +2985,10 @@ PH.app = function() {
         style: "display:grid; grid-template-columns:repeat(auto-fill, minmax(220px,1fr)); gap:var(--sp-4); margin-top:var(--sp-4);"
       });
       thumbs.forEach(function(t) {
-        var card = el("div", {
-          class: "panel-2",
-          style: "cursor:pointer; border-color:" + (t.name === wiz.sheetName ? "var(--ink)" : "var(--line)") + ";"
+        var card = el("button", {
+          class: "panel-2 sheet-card",
+          type: "button",
+          "aria-pressed": t.name === wiz.sheetName ? "true" : "false"
         });
         card.appendChild(el("div", {
           style: "font-weight:600;"
@@ -3022,6 +3030,8 @@ PH.app = function() {
       });
       wiz.sampleAoa.forEach(function(row, i) {
         var tr = el("tr", {
+          tabindex: "0",
+          "aria-selected": i === wiz.headerRowIndex ? "true" : "false",
           style: "cursor:pointer; background:" + (i === wiz.headerRowIndex ? "var(--ink-wash)" : "transparent") + "; border-bottom:1px solid var(--line);"
         });
         tr.appendChild(el("td", {
@@ -3037,6 +3047,11 @@ PH.app = function() {
           wiz.headerRowIndex = i;
           recomputeMapping();
           renderAll();
+        });
+        tr.addEventListener("keydown", function(e) {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          tr.click();
         });
         table.appendChild(tr);
       });
@@ -3094,6 +3109,9 @@ PH.app = function() {
           };
         }));
         var select = PH.ui.select(mappingOptions, wiz.mapping[c] || "", function(value) {
+          if (value) Object.keys(wiz.mapping).forEach(function(other) {
+            if (wiz.mapping[other] === value) wiz.mapping[other] = null;
+          });
           wiz.mapping[c] = value || null;
           recomputeExtraction();
           renderAll();
@@ -3138,7 +3156,13 @@ PH.app = function() {
         body.appendChild(row);
       });
     }
+    function refreshRowValue(row) {
+      var complete = !util.isBlank(row.dispensed) && !util.isBlank(row.price);
+      row.__computedDispensedValueFloat = complete ? row.dispensed * row.price : null;
+      row.dispensedValue = complete ? reports.scaleValueOf(row.dispensed, row.price) : null;
+    }
     function applyGroupFix(group, action) {
+      var unresolved = 0;
       if (action === "fill-down" || action === "fill-up") {
         var direction = action === "fill-down" ? "down" : "up";
         var columns = util.uniq(group.items.filter(function(p) {
@@ -3162,19 +3186,24 @@ PH.app = function() {
           if (!row) return;
           if (action === "exclude-row") {
             wiz.excludedRowIndexes[p.rowIndex] = true;
+          } else if (action === "set-undefined") {
+            row[p.column] = "غير محدد";
           } else if (action === "set-zero") {
             row[p.column] = 0;
           } else if (action === "strip-non-numeric") {
             if (!row.__raw || !(p.column in row.__raw)) return;
             var stripped = norm.parseNumber(String(row.__raw[p.column]).replace(/[^\d.,٠-٩\u066B\u066C-]/g, ""));
             row[p.column] = stripped;
+            if (stripped === null) unresolved++;
           } else if (action === "replace" && p.fix && p.fix.value) {
             row[p.column] = p.fix.value;
           } else if (action === "keep-one") {
             wiz.excludedRowIndexes[p.rowIndex] = true;
           }
+          if (p.column === "price" || p.column === "dispensed") refreshRowValue(row);
         });
       }
+      if (unresolved) showToast(unresolved + " قيمة لا تحتوي على رقم — صفّرها أو استبعد صفوفها", false);
       wiz.reviewDirty = true;
       revalidate();
       renderAll();
@@ -3231,6 +3260,8 @@ PH.app = function() {
               "fill-up": "تعبئة من الأسفل",
               "exclude-row": "استبعاد الصفوف",
               "set-zero": "تصفير القيمة",
+              "set-undefined": "تعيين «غير محدد»",
+              "strip-non-numeric": "إزالة الأحرف غير الرقمية",
               "keep-one": "الاحتفاظ بواحد فقط",
               "keep-both": "الاحتفاظ بالكل"
             }[opt] || opt;
@@ -3250,14 +3281,6 @@ PH.app = function() {
             applyGroupFix(g, "replace");
           });
           actions.appendChild(btn2);
-        } else if (g.sample.fix && g.sample.fix.type === "strip-non-numeric") {
-          var btn3 = el("button", {
-            class: "btn btn--secondary"
-          }, [ text("إزالة الأحرف غير الرقمية") ]);
-          btn3.addEventListener("click", function() {
-            applyGroupFix(g, "strip-non-numeric");
-          });
-          actions.appendChild(btn3);
         } else if (g.sample.fix && g.sample.fix.type === "scroll-to-mapping") {
           var btn4 = el("button", {
             class: "btn btn--secondary"
@@ -3277,10 +3300,36 @@ PH.app = function() {
   function startImportFlow(workbook) {
     openImportWizard(workbook);
   }
+  var SAMPLE_GROUPS = {
+    "Amaryl 10 T": "مضادات السكري",
+    "Panadol Extra": "مسكنات",
+    "Augmentin 1g": "مضادات حيوية",
+    "Concor 5mg": "القلب والضغط",
+    "Zantac Syrup": "الجهاز الهضمي",
+    "Ventolin Inhaler": "الجهاز التنفسي"
+  };
+  // Fills every optional column so the demo opens all eight reports.
+  function sampleRows() {
+    return PH.selftest.generateFixtureSource(20260701, 40).slice(0, 40).map(function(row, i) {
+      var dispensed = row.dispensed === null ? null : Math.max(1, Math.round(row.dispensed));
+      var price = Math.round(row.price * 4) / 4;
+      return Object.assign({}, row, {
+        budget: cfg.DIMENSIONS.budget[i % 3],
+        shift: cfg.DIMENSIONS.shift[i % 2],
+        dispense: cfg.DIMENSIONS.dispense[i % 4 === 3 ? 1 : 0],
+        month: i < 20 ? "2026-01" : "2026-02",
+        group: SAMPLE_GROUPS[row.name] || null,
+        dispensed,
+        price,
+        dispensedValue: dispensed === null ? null : reports.scaleValueOf(dispensed, price),
+        received: (dispensed || 0) + 5 + i % 4 * 5,
+        balance: row.balance === null ? null : Math.round(row.balance)
+      });
+    });
+  }
   function loadSampleData() {
     function proceed() {
-      var source = window.PH_FIXTURES && window.PH_FIXTURES.source || PH.selftest.generateFixtureSource(20260701, 40);
-      store.setSourceRows(source.slice(0, 40), "تحميل بيانات تجريبية", true);
+      store.setSourceRows(sampleRows(), "تحميل بيانات تجريبية", true);
     }
     if (!store.getSourceRows().length) { proceed(); return; }
     confirmDialog({
@@ -3844,7 +3893,7 @@ PH.app = function() {
     }).filter(function(v, i, a) {
       return v && a.indexOf(v) === i;
     });
-    var exportMonth = monthValues.length === 1 ? monthValues[0] : monthValues.length ? "متعدد" : "غير-محدد";
+    var exportMonth = state.activeMonth ? state.activeMonth : monthValues.length === 1 ? monthValues[0] : monthValues.length ? "متعدد" : "غير-محدد";
     var combos = matrix.nonEmpty(matrix.materialize(rows, state.dimensionGroups));
     var availableReports = cfg.REPORTS.slice().sort(function(a, b) {
       return a.order - b.order;
@@ -5103,7 +5152,7 @@ PH.app = function() {
         return;
       }
       confirmDialog({
-        message: "سيؤدي الاستعادة إلى استبدال البيانات الحالية. هل تريد المتابعة؟",
+        message: "ستؤدي الاستعادة إلى استبدال البيانات الحالية. هل تريد المتابعة؟",
         actions: [
           { label: "إلغاء", value: false, variant: "secondary" },
           { label: "استبدال", value: true, variant: "danger" }
@@ -5111,13 +5160,16 @@ PH.app = function() {
       }).then(function (confirmed) {
         if (!confirmed) return;
         try {
+        resetQueryState();
+        state.activeCombination = matrix.allValuesCombination();
         store.setSourceRows(payload.rows, "استعادة نسخة احتياطية", true);
         if (payload.settingsOverrides) {
           var restored = payload.settingsOverrides || {};
           var sanitizedGlobal = {};
-          if (restored.global && "rowsPerPage" in restored.global) {
-            sanitizedGlobal.rowsPerPage = PH.settings.sanitizeGlobal("rowsPerPage", restored.global.rowsPerPage);
-          }
+          GLOBAL_SETTING_FIELDS.concat("applyToPrintExport").forEach(function(field) {
+            if (restored.global && field in restored.global) sanitizedGlobal[field] = PH.settings.sanitizeGlobal(field, restored.global[field]);
+          });
+          if ("applyToPrintExport" in sanitizedGlobal) state.applyToPrintExport = sanitizedGlobal.applyToPrintExport;
           var sanitizedReport = {};
           Object.keys(restored.report || {}).forEach(function(rid) {
             if (!cfg.REPORTS_BY_ID[rid]) return;
@@ -5138,9 +5190,15 @@ PH.app = function() {
             linked: sanitizedLinked
           };
           state.settingsVersion++;
-          var writes = [ store.saveSettingsMulti("global", sanitizedGlobal) ];
-          Object.keys(sanitizedReport).forEach(function(rid) {
-            writes.push(store.saveSettingsMulti("report:" + rid, sanitizedReport[rid]));
+          // Replace each scope outright, or settings missing from the backup return on reload.
+          var replaceScope = function(scope, fields) {
+            return store.clearSettingsScope(scope).then(function() {
+              return store.saveSettingsMulti(scope, fields);
+            });
+          };
+          var writes = [ replaceScope("global", sanitizedGlobal) ];
+          Object.keys(cfg.REPORTS_BY_ID).forEach(function(rid) {
+            writes.push(replaceScope("report:" + rid, sanitizedReport[rid] || {}));
           });
           writes.push(store.saveSettings("meta", "linked", state.settingsOverrides.linked));
           Promise.all(writes).catch(function() {});
